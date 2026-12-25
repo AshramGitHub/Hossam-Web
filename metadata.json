@@ -1,0 +1,6 @@
+{
+  "name": "نظام إدارة المكاتبات والإشارات",
+  "description": "نظام عربي متكامل لإدارة المكاتبات والإشارات ومركز المتابعة والتوزيع الإلكتروني والزيارات وطلعات الإبحار.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>نظام إدارة المكاتبات والإشارات — محلي</title>
+  <link rel="icon" type="image/png" href="/resources/app_icon.png" />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <!-- شاشة الدخول / أول تشغيل -->
+  <section id="auth-screen" class="auth-screen hidden" aria-label="تسجيل الدخول">
+    <div class="auth-card">
+      <div class="auth-brand">
+        <img src="/resources/app_icon.png" alt="شعار النظام" class="auth-logo" />
+        <div>
+          <h1>نظام إدارة المكاتبات والإشارات</h1>
+          <p class="muted">نسخة الويب المحلية (127.0.0.1) — تعمل بدون إنترنت</p>
+        </div>
+      </div>
+
+      <form id="login-form" class="form-stack hidden" autocomplete="on">
+        <h2>تسجيل الدخول</h2>
+        <label class="field">
+          <span>اسم المستخدم</span>
+          <input name="username" type="text" required autocomplete="username" />
+        </label>
+        <label class="field">
+          <span>كلمة المرور</span>
+          <input name="password" type="password" required autocomplete="current-password" />
+        </label>
+        <div id="login-error" class="alert alert-danger hidden" role="alert"></div>
+        <button type="submit" class="btn btn-primary btn-lg">دخول</button>
+        <p class="muted" style="margin:0;font-size:12px;text-align:center">🔒 الجلسة محمية بقفل تلقائي بعد 5 محاولات فاشلة</p>
+      </form>
+
+      <form id="firstrun-form" class="form-stack hidden">
+        <h2>إعداد النظام لأول مرة — إنشاء حساب المدير</h2>
+        <label class="field">
+          <span>اسم المستخدم (للدخول)</span>
+          <input name="username" type="text" required placeholder="مثال: admin" />
+        </label>
+        <label class="field">
+          <span>الاسم الكامل</span>
+          <input name="full_name" type="text" required placeholder="مثال: مدير النظام" />
+        </label>
+        <label class="field">
+          <span>كلمة المرور (8 أحرف على الأقل: حروف وأرقام)</span>
+          <input name="password" type="password" required minlength="8" />
+        </label>
+        <div id="firstrun-error" class="alert alert-danger hidden" role="alert"></div>
+        <button type="submit" class="btn btn-primary btn-lg">إنشاء الحساب وبدء العمل</button>
+        <div style="text-align:center;margin-top:6px;padding-top:10px;border-top:1px solid var(--border)">
+          <label class="btn btn-secondary btn-sm" style="cursor:pointer">
+            ♻️ لدي نسخة احتياطية قديمة — استعادتها (ZIP / CSBAK)
+            <input id="firstrun-restore-input" type="file" accept=".zip,.csbak" class="hidden" />
+          </label>
+        </div>
+      </form>
+    </div>
+  </section>
+
+  <!-- الواجهة الرئيسية -->
+  <div id="app-shell" class="app-shell hidden">
+    <aside class="sidebar" aria-label="القائمة الرئيسية">
+      <div class="sidebar-top-ctrl">
+        <button id="btn-toggle-sidebar" class="btn btn-ghost btn-sm sidebar-burger" title="طي / توسيع القائمة الجانبية">☰</button>
+      </div>
+      <div class="sidebar-brand-desktop">
+        <img src="/resources/logo.png" alt="شعار سجم القدير" class="brand-emblem" />
+        <div class="brand-title-lg">نظام إدارة ومتابعة المكاتبات والإشارات</div>
+        <div class="brand-ship">سجم القدير</div>
+      </div>
+
+      <nav class="nav-list" id="main-nav">
+        <button class="nav-item active" data-view="dashboard">🏠 لوحة المعلومات</button>
+        <button class="nav-item" data-view="followup">✅ مركز المتابعة</button>
+        <button class="nav-item" data-view="distribution">📬 التوزيعات الإلكترونية</button>
+        <button class="nav-item" data-view="correspondence">📨 المكاتبات والبحث</button>
+        <button class="nav-item" data-view="signal">📡 الإشارات والبحث</button>
+        <button class="nav-item" data-view="visits">🏢 الزيارات</button>
+        <button class="nav-item" data-view="voyages">⚓ طلعات الإبحار</button>
+        <button class="nav-item" data-view="notifications">🔔 الإشعارات <span id="side-notif-badge" class="badge badge-danger hidden">0</span></button>
+        <button class="nav-item" data-view="lookups" data-perm="manage_lists">🗂️ إدارة القوائم</button>
+        <button class="nav-item" data-view="backup" data-perm="backup">💾 النسخ الاحتياطي</button>
+        <button class="nav-item" data-view="users" data-perm="manage_users">👥 المستخدمون</button>
+        <button class="nav-item" data-view="audit" data-perm="view_audit">📜 سجل التدقيق</button>
+      </nav>
+
+      <div class="sidebar-user-box">
+        <div class="side-user-name">👤 <span id="side-user-name"></span></div>
+        <div id="side-user-role" class="side-user-role"></div>
+        <button id="btn-change-pass" class="btn side-btn-pass" title="تغيير كلمة المرور">تغيير كلمة المرور</button>
+        <button id="btn-logout" class="btn side-btn-logout">تسجيل الخروج</button>
+      </div>
+
+      <div class="sidebar-footer">
+        <div class="copyright-line">Developed by LT / Mohammed Hossam</div>
+        <div class="copyright-sub">حقوق النشر © 2026 | الإصدار 1.0</div>
+      </div>
+    </aside>
+
+    <div class="main-area">
+      <header class="topbar-desktop">
+        <div class="topbar-row1">
+          <div class="topbar-pills">
+            <button id="btn-expand-sidebar" class="btn btn-ghost btn-sm hidden" title="إظهار القائمة الجانبية">☰</button>
+            <div class="user-chip-desktop">
+              <span class="user-icon">👤</span>
+              <span id="top-user-name" class="user-name"></span>
+              <span class="muted">•</span>
+              <span id="top-user-role" class="user-role-txt"></span>
+            </div>
+            <div id="account-strip" class="account-strip"></div>
+          </div>
+          <div class="topbar-actions">
+            <button id="btn-font-settings" class="btn btn-ghost btn-sm" title="حجم ونوع الخط">🔤 الخط</button>
+            <button id="btn-notifications" class="btn btn-secondary btn-sm" title="الإشعارات">
+              🔔 الإشعارات <span id="notif-badge" class="badge badge-danger hidden">0</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="topbar-row2">
+          <span class="scope-label">نطاق العرض:</span>
+          <div class="scope-group-desktop" role="group" aria-label="نطاق العرض">
+            <button id="btn-scope-mine" class="scope-seg" title="عرض ما يخص حسابي فقط">👤 ما يخص حسابي فقط</button>
+            <button id="btn-scope-all" class="scope-seg" title="عرض جميع البيانات">🌐 عرض جميع البيانات</button>
+            <div id="view-as-wrap" class="view-as-inline hidden">
+              <label for="view-as-select" class="sr-only">عرض حساب شخص</label>
+              <select id="view-as-select" class="scope-select" title="عرض حساب شخص (للمدير في المتابعة والتوزيعات)"></select>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <div id="view-as-banner" class="view-as-banner hidden"></div>
+      <div id="account-warnings" class="warning-banner hidden"></div>
+
+      <main id="view-container" class="content" tabindex="-1"></main>
+    </div>
+  </div>
+
+  <!-- نافذة حوارية عامة -->
+  <dialog id="modal-dialog" class="modal">
+    <div class="modal-header">
+      <h3 id="modal-title"></h3>
+      <button type="button" id="modal-close" class="btn btn-ghost btn-sm" aria-label="إغلاق">✕</button>
+    </div>
+    <div id="modal-body" class="modal-body"></div>
+  </dialog>
+
+  <!-- إشعارات منبثقة -->
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <script src="/static/app.js" defer></script>
+</body>
+</html>

@@ -1,0 +1,48 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+.venv/
+venv/
+ENV/
+env/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Node / Web
+node_modules/
+coverage/
+
+# Build & Packaging (PyInstaller / Inno Setup / Vite)
+build/
+dist/
+Output/
+*.egg-info/
+*.exe
+*.msi
+
+# Databases & Local Data
+data/
+.data/
+logs/
+storage.json
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.log
+.env
+.env.*
+!.env.example
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
