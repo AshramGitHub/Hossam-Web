@@ -1443,33 +1443,26 @@ input:focus, select:focus, textarea:focus {
   overflow: hidden;
   display: flex;
   align-items: center;
-  justify-content: flex-start;
-  padding: 24px clamp(20px, 5vw, 84px);
+  justify-content: center;
+  padding: 24px 20px;
   background: #14284b;
 }
-/* خلفية ضبابية ناعمة تملأ أطراف الشاشات العريضة بدون قص أو مط للصورة */
+/* صورة المركب تملأ الشاشة كلها (كما في الديسكتوب) وبطاقة الدخول في المنتصف */
 .auth-screen::before {
   content: "";
   position: fixed;
-  inset: -24px;
-  background: url("/resources/login_bg.jpg") center center / cover no-repeat;
-  filter: blur(18px) brightness(0.92);
+  inset: 0;
+  background: url("/resources/login_bg.jpg") center 40% / cover no-repeat;
   z-index: 0;
   pointer-events: none;
 }
-/* صورة السفينة الأصلية كاملة ومتناسقة 100% من أعلى الصاري حتى سطح البحر بلا تقريب ولا مط */
 .auth-screen::after {
   content: "";
   position: fixed;
   inset: 0;
-  background:
-    linear-gradient(180deg, rgba(15, 23, 42, 0.03) 0%, rgba(15, 23, 42, 0.09) 100%),
-    url("/resources/login_bg.jpg") center center / contain no-repeat;
+  background: linear-gradient(180deg, rgba(15, 23, 42, 0.04) 0%, rgba(15, 23, 42, 0.12) 100%);
   z-index: 1;
   pointer-events: none;
-}
-@media (max-width: 960px) {
-  .auth-screen { justify-content: center; padding: 20px; }
 }
 .auth-corner-logo {
   position: fixed;
