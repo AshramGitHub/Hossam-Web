@@ -7,21 +7,26 @@
 
 :root {
   color-scheme: light;
-  --bg: #eef2f7;
+  --bg: #f3f5f9;
   --surface: #ffffff;
-  --surface-alt: #f6f9fc;
-  --navy: #0f2942;
-  --navy-2: #173a5e;
-  --primary: #1e88e5;
-  --primary-hover: #1565c0;
-  --text: #1f2937;
+  --surface-alt: #f8fafc;
+  --navy: #14284b;
+  --navy-dark: #0b1730;
+  --navy-2: #1d3a6b;
+  --navy-active: #24477f;
+  --gold: #d9a441;
+  --gold-hover: #e9b852;
+  --primary: #1d4ed8;
+  --primary-hover: #1e40af;
+  --text: #0f172a;
   --muted: #64748b;
-  --border: #d8e1ec;
+  --border: #e2e8f0;
+  --border-strong: #cbd5e1;
   --danger: #dc2626;
   --warning: #d97706;
-  --success: #16a34a;
+  --success: #15803d;
   --radius: 12px;
-  --shadow: 0 2px 10px rgba(15, 41, 66, 0.06);
+  --shadow: 0 2px 8px rgba(15, 23, 42, 0.05);
 }
 
 * { box-sizing: border-box; }
@@ -1060,6 +1065,376 @@ body {
 /* معاينة المرفقات داخل المتصفح */
 .att-preview-frame { width: 100%; height: 72vh; border: 1px solid var(--border, #e2e8f0); border-radius: 8px; background: #fff; }
 .att-preview-img { max-width: 100%; max-height: 72vh; display: block; margin: 0 auto; border-radius: 8px; }
+
+/* ============================================================================
+   تطابق بصري 1:1 مع نسخة سطح المكتب (Hossam-Desktop PySide6 QSS)
+   ============================================================================ */
+
+/* 1. الخلفية والمسافات المكتبية المتماسكة */
+body, .main-area {
+  background: #f3f5f9;
+  color: #0f172a;
+  font-size: 13px;
+}
+.app-shell {
+  grid-template-columns: 232px 1fr;
+}
+.content {
+  padding: 14px 18px 22px;
+  gap: 12px;
+}
+
+/* 2. القائمة الجانبية المطابقة تماماً لـ #sidebarBox و #brandBox في الديسكتوب */
+.sidebar {
+  background: #14284b;
+  padding: 0 0 10px 0;
+  border-left: 1px solid #0b1730;
+}
+.sidebar-top-ctrl {
+  background: #0b1730;
+  padding: 6px 10px 0;
+  margin-bottom: 0;
+}
+.sidebar-brand-desktop {
+  background: #0b1730;
+  padding: 4px 12px 14px;
+  margin-bottom: 8px;
+  border-bottom: 1px solid rgba(217, 164, 65, 0.28);
+}
+.brand-emblem {
+  width: 72px;
+  height: 72px;
+  border: 2px solid rgba(217, 164, 65, 0.55);
+}
+.brand-ship {
+  color: #d9a441;
+  font-size: 13.5px;
+}
+.nav-list {
+  padding: 2px 8px;
+  gap: 3px;
+}
+.nav-item {
+  color: #cdd9ee;
+  padding: 8px 12px;
+  border-radius: 9px;
+  font-size: 13px;
+  font-weight: 600;
+  border-right: 4px solid transparent;
+  transition: background 0.14s ease, color 0.14s ease, border-color 0.14s ease;
+}
+.nav-item:hover:not(.active) {
+  background: #1d3a6b;
+  color: #ffffff;
+}
+.nav-item.active {
+  background: #24477f;
+  color: #ffffff;
+  font-weight: 800;
+  border-right: 4px solid #d9a441;
+}
+.sidebar-user-box {
+  padding: 10px 10px 8px;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+}
+.side-user-role {
+  color: #d9a441;
+}
+.side-btn-pass {
+  background: rgba(255, 255, 255, 0.08);
+  color: #e2e8f0;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 9px;
+}
+.side-btn-pass:hover {
+  background: rgba(255, 255, 255, 0.16);
+}
+.side-btn-logout {
+  background: #d9a441;
+  color: #14284b;
+  border: none;
+  border-radius: 9px;
+  font-weight: 800;
+}
+.side-btn-logout:hover {
+  background: #e9b852;
+  color: #14284b;
+}
+.sidebar-footer {
+  padding: 8px 10px 0;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+/* 3. الشريط العلوي (AccountBar + ScopeBar) */
+.topbar-desktop {
+  background: #ffffff;
+  border-bottom: 1px solid #e2e8f0;
+  padding: 8px 16px;
+  gap: 7px;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.04);
+}
+.user-chip-desktop {
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  color: #14284b;
+  padding: 4px 12px;
+}
+.account-pill {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  color: #0f172a;
+  padding: 3px 10px;
+  border-radius: 8px;
+  font-size: 12px;
+}
+.scope-group-desktop {
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 9px;
+}
+.scope-seg {
+  color: #334155;
+  border-left: 1px solid #cbd5e1;
+  padding: 6px 14px;
+}
+.scope-seg:hover:not(.active) {
+  background: #dbe3ee;
+}
+.scope-seg.active {
+  background: #14284b;
+  color: #ffffff;
+}
+
+/* 4. عناوين الصفحات والبطاقات */
+.page-header h2, .dash-header h2 {
+  font-size: 21px;
+  font-weight: 800;
+  color: #14284b;
+}
+.card {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  padding: 14px 16px;
+  box-shadow: 0 2px 6px rgba(15, 23, 42, 0.04);
+}
+.card h3 {
+  font-size: 15px;
+  font-weight: 800;
+  color: #14284b;
+}
+
+/* 5. الجداول الموحّدة المطابقة لـ QTableWidget + QHeaderView في الديسكتوب (رأس كحلي #14284b) */
+.table-wrap {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.04);
+  overflow: auto;
+}
+table {
+  font-size: 13px;
+  border-collapse: collapse;
+}
+thead th {
+  background: #14284b !important;
+  color: #ffffff !important;
+  font-weight: 700;
+  padding: 8px 10px;
+  border-bottom: 2px solid #0b1730;
+  border-left: 1px solid #2b4570;
+  white-space: nowrap;
+}
+thead th:last-child {
+  border-left: none;
+}
+thead th:hover {
+  background: #1d3a6b !important;
+}
+tbody td {
+  padding: 7px 10px;
+  color: #0f172a;
+  border-bottom: 1px solid #eef2f7;
+  border-left: 1px solid #f1f5f9;
+}
+tbody td:last-child {
+  border-left: none;
+}
+tbody tr:nth-child(even) {
+  background: #f8fafc;
+}
+tbody tr:hover {
+  background: #eff6ff !important;
+}
+
+/* 6. الأزرار وأشرطة التبويبات (SegmentBar + SeenBar + Tabs) */
+.btn {
+  border-radius: 9px;
+  font-weight: 700;
+  padding: 6px 14px;
+  font-size: 13px;
+  transition: background 0.12s ease, transform 0.08s ease;
+}
+.btn-sm {
+  padding: 5px 11px;
+  font-size: 12px;
+}
+.btn-primary {
+  background: #1d4ed8;
+  color: #ffffff;
+  border-color: #1d4ed8;
+}
+.btn-primary:hover {
+  background: #1e40af;
+}
+.btn-success {
+  background: #15803d;
+  color: #ffffff;
+  border-color: #15803d;
+}
+.btn-success:hover {
+  background: #166534;
+}
+.btn-danger {
+  background: #dc2626;
+  color: #ffffff;
+  border-color: #dc2626;
+}
+.btn-danger:hover {
+  background: #b91c1c;
+}
+.btn-secondary {
+  background: #e8edf4;
+  color: #334155;
+  border: 1px solid #cbd5e1;
+}
+.btn-secondary:hover {
+  background: #dbe3ee;
+}
+.btn-ghost {
+  background: transparent;
+  color: #334155;
+  border: 1px solid transparent;
+}
+.btn-ghost:hover {
+  background: #e8edf4;
+}
+
+.dash-seg-bar {
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 9px;
+  margin-bottom: 10px;
+}
+.dash-seg-btn {
+  color: #334155;
+  border-left: 1px solid #cbd5e1;
+  padding: 7px 15px;
+  font-size: 12.5px;
+  font-weight: 700;
+}
+.dash-seg-btn:hover:not(.active) {
+  background: #dbe3ee;
+}
+.dash-seg-btn.active {
+  background: #14284b;
+  color: #ffffff;
+}
+
+.seen-bar {
+  display: inline-flex;
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 9px;
+  overflow: hidden;
+}
+.seen-seg {
+  border: 0;
+  border-left: 1px solid #cbd5e1;
+  background: transparent;
+  color: #334155;
+  padding: 6px 13px;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.seen-seg:last-child { border-left: 0; }
+.seen-seg:hover:not(.active) { background: #dbe3ee; }
+.seen-seg.active { background: #14284b; color: #ffffff; }
+
+.tab-btn {
+  background: #e8edf4;
+  color: #334155;
+  border: 1px solid #cbd5e1;
+  border-radius: 9px;
+  padding: 6px 14px;
+}
+.tab-btn:hover:not(.active) { background: #dbe3ee; }
+.tab-btn.active { background: #14284b; color: #ffffff; border-color: #14284b; }
+
+/* 7. بطاقات المؤشرات (KPI) وبطاقات التنبيهات (IndicatorCard) */
+.kpi-card {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-right: 4px solid #1d4ed8;
+  border-radius: 12px;
+  padding: 13px 15px;
+}
+.kpi-card.danger { border-right-color: #c62828; }
+.kpi-card.warning { border-right-color: #d97706; }
+.kpi-card.success { border-right-color: #15803d; }
+.kpi-value { font-size: 24px; font-weight: 800; color: #0f172a; }
+.kpi-label { font-size: 12px; font-weight: 700; color: #475569; }
+.dash-alert-card {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-right: 4px solid var(--accent, #d97706);
+  border-radius: 12px;
+}
+.dash-alert-num { font-size: 24px; color: #0f172a; }
+.dash-alert-lbl { color: #475569; }
+
+/* 8. النوافذ الحوارية (Modals) برأس كحلي + شريط ذهبي مطابق للديسكتوب */
+.modal {
+  border: 1px solid #cbd5e1;
+  border-radius: 13px;
+  background: #ffffff;
+}
+.modal-header {
+  background: #14284b;
+  border-bottom: 2px solid #d9a441;
+  padding: 12px 18px;
+}
+.modal-header h3 {
+  color: #ffffff;
+  font-size: 15.5px;
+  font-weight: 800;
+}
+.modal-header .btn-ghost {
+  color: #e2e8f0;
+  background: rgba(255, 255, 255, 0.1);
+  border-radius: 7px;
+  padding: 3px 9px;
+}
+.modal-header .btn-ghost:hover {
+  background: rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+}
+.modal-body {
+  background: #f8fafc;
+}
+
+/* 9. الحقول وأشرطة التمرير المكتبية */
+input:focus, select:focus, textarea:focus {
+  outline: none;
+  border-color: #1d4ed8 !important;
+  box-shadow: 0 0 0 3px rgba(29, 78, 216, 0.14);
+}
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: #b6c2d3; border-radius: 6px; border: 2px solid transparent; background-clip: content-box; }
+::-webkit-scrollbar-thumb:hover { background: #94a3b8; border: 2px solid transparent; background-clip: content-box; }
 
 /* الوضع الليلي الاختياري (Dark Mode) */
 html.dark-theme {

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'sajm-alqadeer-static-v2';
+const CACHE_NAME = 'sajm-alqadeer-static-v3';
 const STATIC_ASSETS = ['/static/styles.css', '/static/app.js', '/resources/app_icon.png', '/resources/logo.png'];
 
 self.addEventListener('install', (event) => {
