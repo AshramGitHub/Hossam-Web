@@ -1440,17 +1440,36 @@ input:focus, select:focus, textarea:focus {
 .auth-screen {
   position: relative;
   min-height: 100vh;
+  overflow: hidden;
   display: flex;
   align-items: center;
-  justify-content: center;
-  padding: 24px;
-  background-color: #14284b;
-  background-image:
-    linear-gradient(180deg, rgba(15, 23, 42, 0.04) 0%, rgba(15, 23, 42, 0.10) 100%),
-    url("/resources/login_bg.jpg");
-  background-size: 100% 100%;
-  background-position: center center;
-  background-repeat: no-repeat;
+  justify-content: flex-start;
+  padding: 24px clamp(20px, 5vw, 84px);
+  background: #14284b;
+}
+/* خلفية ضبابية ناعمة تملأ أطراف الشاشات العريضة بدون قص أو مط للصورة */
+.auth-screen::before {
+  content: "";
+  position: fixed;
+  inset: -24px;
+  background: url("/resources/login_bg.jpg") center center / cover no-repeat;
+  filter: blur(18px) brightness(0.92);
+  z-index: 0;
+  pointer-events: none;
+}
+/* صورة السفينة الأصلية كاملة ومتناسقة 100% من أعلى الصاري حتى سطح البحر بلا تقريب ولا مط */
+.auth-screen::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  background:
+    linear-gradient(180deg, rgba(15, 23, 42, 0.03) 0%, rgba(15, 23, 42, 0.09) 100%),
+    url("/resources/login_bg.jpg") center center / contain no-repeat;
+  z-index: 1;
+  pointer-events: none;
+}
+@media (max-width: 960px) {
+  .auth-screen { justify-content: center; padding: 20px; }
 }
 .auth-corner-logo {
   position: fixed;
@@ -1461,22 +1480,22 @@ input:focus, select:focus, textarea:focus {
   object-fit: contain;
   filter: drop-shadow(0 4px 12px rgba(0, 0, 0, 0.35));
   pointer-events: none;
-  z-index: 2;
+  z-index: 3;
 }
 @media (max-width: 760px) {
   .auth-corner-logo { display: none; }
 }
 .auth-card {
   position: relative;
-  z-index: 3;
-  width: min(455px, 100%);
-  background: rgba(30, 41, 59, 0.42);
-  backdrop-filter: blur(5px);
-  -webkit-backdrop-filter: blur(5px);
-  border: 1.5px solid rgba(255, 255, 255, 0.58);
+  z-index: 4;
+  width: min(410px, 100%);
+  background: rgba(30, 41, 59, 0.38);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  border: 1.5px solid rgba(255, 255, 255, 0.62);
   border-radius: 18px;
-  padding: 24px 30px 26px;
-  box-shadow: 0 12px 34px rgba(15, 23, 42, 0.32);
+  padding: 22px 26px 24px;
+  box-shadow: 0 12px 34px rgba(15, 23, 42, 0.28);
   color: #f8fafc;
 }
 .auth-brand-desktop {
