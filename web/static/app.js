@@ -789,10 +789,122 @@
     }));
   }
 
+  // ---- Universal Desktop Table Behavior (ui_table.py Parity: Sort + Resize + Save) ----
+  function enableDesktopTables(root, viewKey = state.view) {
+    if (!root) return;
+    const uname = state.boot?.user?.username || "anon";
+    const tables = $$("table", root);
+    tables.forEach((tbl, tIdx) => {
+      if (tbl.dataset.dtInit === "1") return;
+      const thead = tbl.querySelector("thead");
+      const tbody = tbl.querySelector("tbody");
+      if (!thead || !tbody) return;
+      const ths = $$("tr:first-child th", thead);
+      if (!ths.length) return;
+      tbl.dataset.dtInit = "1";
+
+      const storeKey = `cs_tbl_w_${uname}_${viewKey}_${tIdx}_${ths.length}`;
+      let savedWidths = null;
+      try { savedWidths = JSON.parse(localStorage.getItem(storeKey) || "null"); } catch (_) {}
+      if (Array.isArray(savedWidths) && savedWidths.length === ths.length) {
+        const maxTotal = Math.max(400, (tbl.parentElement?.clientWidth || window.innerWidth) - 4);
+        const sum = savedWidths.reduce((a, b) => a + (Number(b) || 80), 0);
+        const ratio = sum > maxTotal ? (maxTotal / sum) : 1;
+        ths.forEach((th, i) => {
+          const w = Math.max(44, Math.round((Number(savedWidths[i]) || 90) * ratio));
+          th.style.width = `${w}px`;
+        });
+      }
+
+      ths.forEach((th, colIdx) => {
+        const txt = (th.textContent || "").trim();
+        const isActionOrChk = !txt || txt === "إجراءات" || txt === "إجراء" || th.querySelector("input[type='checkbox']");
+        if (!isActionOrChk) {
+          th.classList.add("sortable-th");
+          const ind = document.createElement("span");
+          ind.className = "sort-ind";
+          th.appendChild(ind);
+          th.addEventListener("click", (e) => {
+            if (e.target.closest(".col-resizer, input, button")) return;
+            const dir = th.dataset.sortDir === "asc" ? "desc" : "asc";
+            ths.forEach((h) => {
+              h.dataset.sortDir = "";
+              const si = h.querySelector(".sort-ind");
+              if (si) si.textContent = "";
+            });
+            th.dataset.sortDir = dir;
+            ind.textContent = dir === "asc" ? " ▲" : " ▼";
+            const rows = Array.from(tbody.querySelectorAll("tr")).filter((tr) => !tr.querySelector(".empty-cell"));
+            const parseVal = (cell) => {
+              const s = (cell?.textContent || "").trim();
+              if (!s || s === "—") return { n: Number.NEGATIVE_INFINITY, s: "" };
+              const num = Number(s.replace(/[,،\s]/g, ""));
+              if (!Number.isNaN(num) && /^-?[\d.,،]+$/.test(s)) return { n: num, s };
+              return { n: null, s };
+            };
+            rows.sort((a, b) => {
+              const va = parseVal(a.children[colIdx]);
+              const vb = parseVal(b.children[colIdx]);
+              let cmp = 0;
+              if (va.n !== null && vb.n !== null) cmp = va.n - vb.n;
+              else cmp = va.s.localeCompare(vb.s, "ar", { numeric: true });
+              return dir === "asc" ? cmp : -cmp;
+            });
+            rows.forEach((r) => tbody.appendChild(r));
+          });
+        }
+
+        const resizer = document.createElement("span");
+        resizer.className = "col-resizer";
+        resizer.title = "اسحب لتغيير عرض العمود";
+        th.style.position = "relative";
+        th.appendChild(resizer);
+        resizer.addEventListener("mousedown", (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          const startX = e.clientX;
+          const startW = th.getBoundingClientRect().width;
+          const wrapW = tbl.parentElement?.clientWidth || window.innerWidth;
+          resizer.classList.add("resizing");
+          const onMove = (ev) => {
+            // RTL: dragging left increases width
+            const delta = startX - ev.clientX;
+            const nextW = Math.max(48, Math.min(Math.round(startW + delta), Math.max(220, wrapW - 80)));
+            th.style.width = `${nextW}px`;
+            th.style.minWidth = `${nextW}px`;
+          };
+          const onUp = () => {
+            resizer.classList.remove("resizing");
+            document.removeEventListener("mousemove", onMove);
+            document.removeEventListener("mouseup", onUp);
+            try {
+              const widths = ths.map((h) => Math.round(h.getBoundingClientRect().width));
+              localStorage.setItem(storeKey, JSON.stringify(widths));
+            } catch (_) {}
+          };
+          document.addEventListener("mousemove", onMove);
+          document.addEventListener("mouseup", onUp);
+        });
+      });
+    });
+  }
+
+  let _dtObserver = null;
+  function ensureTableObserver() {
+    if (_dtObserver) return;
+    const vc = $("#view-container");
+    if (!vc || typeof MutationObserver === "undefined") return;
+    _dtObserver = new MutationObserver(() => {
+      enableDesktopTables(vc, state.view);
+    });
+    _dtObserver.observe(vc, { childList: true, subtree: true });
+  }
+
   async function loadView(view) {
     state.view = view;
     $$("#main-nav .nav-item").forEach((b) => b.classList.toggle("active", b.dataset.view === view));
     const root = $("#view-container");
+    ensureTableObserver();
     root.innerHTML = `<div class="card muted">جارٍ التحميل...</div>`;
     try {
       if (view === "dashboard") await renderDashboard(root);
@@ -806,6 +918,7 @@
       else if (view === "backup") await renderBackupPage(root);
       else if (view === "users" || view === "admin") await renderUsersPage(root);
       else if (view === "audit") await renderAuditPage(root);
+      enableDesktopTables(root, view);
     } catch (ex) {
       root.innerHTML = `<div class="alert alert-danger">${esc(ex.message)}</div>`;
     }
@@ -2943,27 +3056,39 @@
     if (fuState.text) fuChips.push({ key: "text", label: `بحث: ${fuState.text}` });
     if (fuState.kind) fuChips.push({ key: "kind", label: fuState.kind === "signal" ? "النوع: الإشارات فقط" : "النوع: المكاتبات فقط" });
 
-    const renderRecRows = (list) => list.map((p) => {
+    const renderRecCards = (list) => list.map((p) => {
       const k = p.kind === "signal" ? "signal" : "correspondence";
       const rid = p.record_id || p.id;
       const pid = p.presentation_id || p.pid;
       const respFlag = isResp(p);
+      const late = isLate(p);
+      const accent = late ? "#c62828" : (respFlag ? "#d97706" : "#1d4ed8");
+      const kindPillBg = k === "signal" ? "#ede9fe" : "#ccfbf1";
+      const kindPillFg = k === "signal" ? "#6d28d9" : "#0f766e";
+      const stateBg = late ? "#fee2e2" : "#fef3c7";
+      const stateFg = late ? "#b91c1c" : "#b45309";
       return `
-        <tr class="fu-rec-row" data-kind="${k}" data-rec-id="${rid || ""}" title="اضغط مرتين لفتح المرفق">
-          <td><span class="badge ${k === "signal" ? "badge-info" : "badge-neutral"}">${k === "signal" ? "إشارة" : "مكاتبة"}</span></td>
-          <td><strong>${esc(p.number || "")}</strong></td>
-          <td>${esc(p.title || "")}</td>
-          <td>${esc(p.target || p.task_label || p.label || p.category || "—")}</td>
-          <td>${esc(p.deadline || (p.overdue ? "متأخر" : "—"))}</td>
-          <td><span class="badge ${isLate(p) ? "badge-danger" : "badge-warning"}">${esc(p.state_label || (isLate(p) ? "متأخر" : "قيد المتابعة"))}</span></td>
-          <td>
+        <div class="fu-card fu-rec-row" style="--fu-accent:${accent}" data-kind="${k}" data-rec-id="${rid || ""}" title="اضغط مرتين لفتح المرفق">
+          <div class="fu-card-head">
+            <div class="fu-card-head-main">
+              <span class="fu-pill" style="background:${kindPillBg};color:${kindPillFg}">${k === "signal" ? "📡 إشارة" : "📨 مكاتبة"}</span>
+              <span class="fu-card-title">رقم ${esc(p.number || "—")} — ${esc(p.title || "")}</span>
+            </div>
+            <span class="fu-pill" style="background:${stateBg};color:${stateFg}">${late ? "⏳ " : ""}${esc(p.state_label || (late ? "متأخر" : "قيد المتابعة"))}</span>
+          </div>
+          <div class="fu-card-meta">
+            <span>🎯 <strong>المهمة / المستهدف:</strong> ${esc(p.target || p.task_label || p.label || p.category || "—")}</span>
+            ${p.deadline ? `<span>📅 <strong>الموعد:</strong> ${esc(p.deadline)}</span>` : ""}
+          </div>
+          <div class="fu-card-foot">
+            <span class="muted" style="font-size:11.5px">${respFlag ? "↩ مطلوب رد" : "👁 مطلوب عرض"}</span>
             <div class="actions-row" style="flex-wrap:wrap">
               ${rid ? `<button class="btn btn-sm btn-secondary fu-open-rec" data-kind="${k}" data-id="${rid}">📎 تفاصيل</button>` : ""}
               ${rid && !isViewAs && can("create") ? `<button class="btn btn-sm btn-ghost fu-reply-rec" data-kind="${k}" data-id="${rid}" data-num="${esc(p.number || "")}">↩ رد</button>` : ""}
               ${pid && !isViewAs && (respFlag ? can("complete_response") : can("complete_workflow")) ? `<button class="btn btn-sm btn-success complete-pres-btn" data-id="${pid}">${respFlag ? "✔ تم الرد" : "✔ تم العرض"}</button>` : ""}
             </div>
-          </td>
-        </tr>
+          </div>
+        </div>
       `;
     }).join("");
 
@@ -2972,14 +3097,9 @@
     if (["all", "response", "present", "unassigned"].includes(seg)) {
       const list = seg === "response" ? respList : seg === "present" ? presList : seg === "unassigned" ? unassList : pendFiltered;
       bodyHtml += `
-        <div class="card">
-          <h3 style="margin-top:0">المهام والأعمال المعلّقة (${list.length})</h3>
-          <div class="table-wrap">
-            <table>
-              <thead><tr><th>النوع</th><th>الرقم</th><th>العنوان</th><th>المهمة / المستهدف</th><th>الموعد</th><th>الحالة</th><th>إجراءات</th></tr></thead>
-              <tbody>${list.length ? renderRecRows(list) : `<tr><td colspan="7" class="empty-cell">لا توجد مهام معلّقة مطابقة 🎉</td></tr>`}</tbody>
-            </table>
-          </div>
+        <div class="dash-section-title">📨 المكاتبات والإشارات المعلّقة (${list.length})</div>
+        <div class="fu-cards-list">
+          ${list.length ? renderRecCards(list) : `<div class="card empty-cell">👍 لا توجد بنود معلّقة مطابقة حالياً.</div>`}
         </div>
       `;
     }
@@ -2987,51 +3107,52 @@
       bodyHtml = `<div id="fu-embedded-dist"></div>`;
     } else if (seg === "all" && distFiltered.length) {
       bodyHtml += `
-        <div class="card">
-          <div class="page-header" style="margin-bottom:8px">
-            <h3 style="margin:0">📬 التوزيعات الإلكترونية بانتظار التأكيد (${distFiltered.length})</h3>
-            <button type="button" id="btn-fu-go-dist" class="btn btn-secondary btn-sm">📬 فتح في التوزيعات الإلكترونية</button>
-          </div>
-          <div class="table-wrap">
-            <table>
-              <thead><tr><th>النوع</th><th>الرقم</th><th>العنوان</th><th>المستلم</th><th>إجراء</th></tr></thead>
-              <tbody>
-                ${distFiltered.map((r) => `
-                  <tr class="fu-rec-row" data-kind="${esc(r.kind)}" data-rec-id="${r.record_id}" title="اضغط مرتين لفتح المرفق">
-                    <td>${r.kind === "signal" ? "إشارة" : "مكاتبة"}</td>
-                    <td><strong>${esc(r.number)}</strong></td>
-                    <td>${esc(r.title)}</td>
-                    <td>${esc(r.target_name || "—")}</td>
-                    <td><button class="btn btn-sm btn-secondary fu-open-rec" data-kind="${esc(r.kind)}" data-id="${r.record_id}">تفاصيل</button></td>
-                  </tr>
-                `).join("")}
-              </tbody>
-            </table>
-          </div>
+        <div class="page-header" style="margin-top:8px">
+          <div class="dash-section-title" style="margin:0">📬 التوزيعات الإلكترونية بانتظار التأكيد (${distFiltered.length})</div>
+          <button type="button" id="btn-fu-go-dist" class="btn btn-secondary btn-sm">📬 فتح في التوزيعات الإلكترونية</button>
+        </div>
+        <div class="fu-cards-list">
+          ${distFiltered.map((r) => `
+            <div class="fu-tagged-wrap">
+              <span class="fu-tag-pill" style="background:#0369a1">توزيعة إلكترونية</span>
+              <div class="fu-card fu-rec-row" style="--fu-accent:#c62828" data-kind="${esc(r.kind)}" data-rec-id="${r.record_id}">
+                <div class="fu-card-head">
+                  <div class="fu-card-head-main">
+                    <span class="fu-pill" style="background:${r.kind === "signal" ? "#ede9fe" : "#ccfbf1"};color:${r.kind === "signal" ? "#6d28d9" : "#0f766e"}">${r.kind === "signal" ? "إشارة" : "مكاتبة"}</span>
+                    <span class="fu-card-title">رقم ${esc(r.number)} — ${esc(r.title)}</span>
+                  </div>
+                  <span class="fu-pill" style="background:#fee2e2;color:#b91c1c">⏳ بانتظار تأكيد الاطلاع</span>
+                </div>
+                <div class="fu-card-foot">
+                  <span class="fu-card-meta">📬 <strong>المستلم:</strong> ${esc(r.target_name || "—")}</span>
+                  <button class="btn btn-sm btn-secondary fu-open-rec" data-kind="${esc(r.kind)}" data-id="${r.record_id}">📎 تفاصيل</button>
+                </div>
+              </div>
+            </div>
+          `).join("")}
         </div>
       `;
     }
     if (seg === "all" || seg === "visits") {
       if (seg === "visits" || visitsFiltered.length) {
         bodyHtml += `
-          <div class="card">
-            <h3 style="margin-top:0">🏢 زيارات تحتاج تقريراً أو متابعة (${visitsFiltered.length})</h3>
-            <div class="table-wrap">
-              <table>
-                <thead><tr><th>الشركة</th><th>الموضوع</th><th>من — إلى</th><th>الحالة</th><th>إجراء</th></tr></thead>
-                <tbody>
-                  ${visitsFiltered.length ? visitsFiltered.map((v) => `
-                    <tr>
-                      <td><strong>${esc(v.company || v.company_name || "—")}</strong></td>
-                      <td>${esc(v.subject || "—")}</td>
-                      <td>${esc(v.start_date)} — ${esc(v.end_date)}</td>
-                      <td><span class="badge ${v.state?.key === "needs_report" ? "badge-danger" : "badge-info"}">${esc(v.state?.label || "")}</span></td>
-                      <td><button class="btn btn-sm btn-secondary fu-open-visit" data-id="${v.id}">فتح الزيارة</button></td>
-                    </tr>
-                  `).join("") : `<tr><td colspan="5" class="empty-cell">لا توجد زيارات تحتاج متابعة.</td></tr>`}
-                </tbody>
-              </table>
-            </div>
+          <div class="dash-section-title">🏢 زيارات تحتاج تقريراً أو متابعة (${visitsFiltered.length})</div>
+          <div class="fu-cards-list">
+            ${visitsFiltered.length ? visitsFiltered.map((v) => `
+              <div class="fu-tagged-wrap">
+                <span class="fu-tag-pill" style="background:#6d28d9">زيارة</span>
+                <div class="fu-card" style="--fu-accent:${v.state?.key === "needs_report" ? "#c62828" : "#6d28d9"}">
+                  <div class="fu-card-head">
+                    <span class="fu-card-title">🏢 ${esc(v.company || v.company_name || "—")} — ${esc(v.subject || "")}</span>
+                    <span class="fu-pill" style="background:${v.state?.key === "needs_report" ? "#fee2e2" : "#dbeafe"};color:${v.state?.key === "needs_report" ? "#b91c1c" : "#1d4ed8"}">${esc(v.state?.label || "")}</span>
+                  </div>
+                  <div class="fu-card-foot">
+                    <span class="muted" style="font-size:12px">📅 ${esc(v.start_date)} — ${esc(v.end_date)}</span>
+                    <button class="btn btn-sm btn-secondary fu-open-visit" data-id="${v.id}">فتح الزيارة</button>
+                  </div>
+                </div>
+              </div>
+            `).join("") : `<div class="card empty-cell">لا توجد زيارات تحتاج متابعة.</div>`}
           </div>
         `;
       }
@@ -3039,52 +3160,50 @@
     if (seg === "all" || seg === "voyages") {
       if (seg === "voyages" || voyagesFiltered.length) {
         bodyHtml += `
-          <div class="card">
-            <h3 style="margin-top:0">⚓ طلعات إبحار تحتاج استكمالاً أو متابعة (${voyagesFiltered.length})</h3>
-            <div class="table-wrap">
-              <table>
-                <thead><tr><th>الطلعة</th><th>الموضوع</th><th>الفترة</th><th>الحالة</th><th>إجراء</th></tr></thead>
-                <tbody>
-                  ${voyagesFiltered.length ? voyagesFiltered.map((v) => `
-                    <tr>
-                      <td><strong>${esc(v.name)}</strong></td>
-                      <td>${esc(v.topic || "—")}</td>
-                      <td>${esc(v.start_at)} — ${esc(v.end_at)}</td>
-                      <td><span class="badge ${v.state?.key === "needs_completion" ? "badge-danger" : "badge-info"}">${esc(v.state?.label || "")}</span></td>
-                      <td><button class="btn btn-sm btn-secondary fu-open-voyage" data-id="${v.id}">فتح الطلعة</button></td>
-                    </tr>
-                  `).join("") : `<tr><td colspan="5" class="empty-cell">لا توجد طلعات تحتاج متابعة.</td></tr>`}
-                </tbody>
-              </table>
-            </div>
+          <div class="dash-section-title">⚓ طلعات إبحار تحتاج استكمالاً أو متابعة (${voyagesFiltered.length})</div>
+          <div class="fu-cards-list">
+            ${voyagesFiltered.length ? voyagesFiltered.map((v) => `
+              <div class="fu-tagged-wrap">
+                <span class="fu-tag-pill" style="background:#0f766e">طلعة إبحار</span>
+                <div class="fu-card" style="--fu-accent:${v.state?.key === "needs_completion" ? "#c62828" : "#0f766e"}">
+                  <div class="fu-card-head">
+                    <span class="fu-card-title">⚓ ${esc(v.name)} ${v.topic ? `— ${esc(v.topic)}` : ""}</span>
+                    <span class="fu-pill" style="background:${v.state?.key === "needs_completion" ? "#fee2e2" : "#ccfbf1"};color:${v.state?.key === "needs_completion" ? "#b91c1c" : "#0f766e"}">${esc(v.state?.label || "")}</span>
+                  </div>
+                  <div class="fu-card-foot">
+                    <span class="muted" style="font-size:12px">🕒 ${esc(v.start_at)} — ${esc(v.end_at)}</span>
+                    <button class="btn btn-sm btn-secondary fu-open-voyage" data-id="${v.id}">فتح الطلعة</button>
+                  </div>
+                </div>
+              </div>
+            `).join("") : `<div class="card empty-cell">لا توجد طلعات تحتاج متابعة.</div>`}
           </div>
         `;
       }
     }
     if (seg === "done") {
       bodyHtml = `
-        <div class="card">
-          <h3 style="margin-top:0">✅ المكتملة حديثاً (${doneFiltered.length})</h3>
-          <div class="table-wrap">
-            <table>
-              <thead><tr><th>النوع</th><th>الرقم</th><th>العنوان</th><th>التفاصيل</th><th>إجراء</th></tr></thead>
-              <tbody>
-                ${doneFiltered.slice(0, 80).map((d) => {
-                  const k = d.kind === "signal" ? "signal" : "correspondence";
-                  const rid = d.record_id || d.id;
-                  return `
-                    <tr class="fu-rec-row" data-kind="${k}" data-rec-id="${rid || ""}" title="اضغط مرتين لفتح المرفق">
-                      <td>${k === "signal" ? "إشارة" : "مكاتبة"}</td>
-                      <td><strong>${esc(d.number || "")}</strong></td>
-                      <td>${esc(d.title || "")}</td>
-                      <td>${esc(d.target || d.task_label || d.label || "مكتمل")}</td>
-                      <td>${rid ? `<button class="btn btn-sm btn-secondary fu-open-rec" data-kind="${k}" data-id="${rid}">تفاصيل</button>` : "—"}</td>
-                    </tr>
-                  `;
-                }).join("") || `<tr><td colspan="5" class="empty-cell">لا توجد عناصر مكتملة.</td></tr>`}
-              </tbody>
-            </table>
-          </div>
+        <div class="dash-section-title">✅ المكتملة حديثاً (${doneFiltered.length})</div>
+        <div class="fu-cards-list">
+          ${doneFiltered.slice(0, 80).map((d) => {
+            const k = d.kind === "signal" ? "signal" : "correspondence";
+            const rid = d.record_id || d.id;
+            return `
+              <div class="fu-card fu-rec-row" style="--fu-accent:#15803d" data-kind="${k}" data-rec-id="${rid || ""}">
+                <div class="fu-card-head">
+                  <div class="fu-card-head-main">
+                    <span class="fu-pill" style="background:#dcfce7;color:#15803d">${k === "signal" ? "إشارة" : "مكاتبة"}</span>
+                    <span class="fu-card-title">رقم ${esc(d.number || "")} — ${esc(d.title || "")}</span>
+                  </div>
+                  <span class="fu-pill" style="background:#dcfce7;color:#15803d">✅ مكتمل</span>
+                </div>
+                <div class="fu-card-foot">
+                  <span class="muted" style="font-size:12px">${esc(d.target || d.task_label || d.label || "مكتمل")}</span>
+                  ${rid ? `<button class="btn btn-sm btn-secondary fu-open-rec" data-kind="${k}" data-id="${rid}">📎 تفاصيل</button>` : ""}
+                </div>
+              </div>
+            `;
+          }).join("") || `<div class="card empty-cell">لا توجد عناصر مكتملة.</div>`}
         </div>
       `;
     }

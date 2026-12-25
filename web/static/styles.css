@@ -1436,6 +1436,221 @@ input:focus, select:focus, textarea:focus {
 ::-webkit-scrollbar-thumb { background: #b6c2d3; border-radius: 6px; border: 2px solid transparent; background-clip: content-box; }
 ::-webkit-scrollbar-thumb:hover { background: #94a3b8; border: 2px solid transparent; background-clip: content-box; }
 
+/* 10. شاشة تسجيل الدخول وأول تشغيل بصورة المركب الكاملة (login_bg.jpg) والكارت الزجاجي */
+.auth-screen {
+  position: relative;
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background-color: #14284b;
+  background-image:
+    linear-gradient(180deg, rgba(15, 23, 42, 0.10) 0%, rgba(15, 23, 42, 0.18) 100%),
+    url("/resources/login_bg.jpg");
+  background-size: cover;
+  background-position: 50.7% bottom;
+  background-repeat: no-repeat;
+}
+.auth-corner-logo {
+  position: fixed;
+  top: 16px;
+  left: 22px;
+  width: 106px;
+  height: 106px;
+  object-fit: contain;
+  filter: drop-shadow(0 4px 12px rgba(0, 0, 0, 0.35));
+  pointer-events: none;
+  z-index: 2;
+}
+@media (max-width: 760px) {
+  .auth-corner-logo { display: none; }
+}
+.auth-card {
+  position: relative;
+  z-index: 3;
+  width: min(465px, 100%);
+  background: rgba(56, 68, 86, 0.72);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border: 1.5px solid rgba(255, 255, 255, 0.68);
+  border-radius: 18px;
+  padding: 24px 30px 26px;
+  box-shadow: 0 12px 38px rgba(15, 23, 42, 0.42);
+  color: #f8fafc;
+}
+.auth-brand-desktop {
+  text-align: center;
+  margin-bottom: 14px;
+}
+.auth-brand-desktop h1 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 800;
+  color: #ffffff;
+}
+.auth-ship-name {
+  font-size: 24px;
+  font-weight: 900;
+  color: #f6c967;
+  margin: 2px 0 8px;
+}
+.auth-gold-line {
+  height: 2px;
+  background: #f6c967;
+  border-radius: 2px;
+}
+.auth-card .field span {
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 700;
+}
+.auth-card .field input {
+  background: #ffffff;
+  color: #0f172a;
+  border: 1.5px solid rgba(203, 213, 225, 0.88);
+  border-radius: 8px;
+  padding: 8px 12px;
+}
+.auth-card .field input:focus {
+  border-color: #2563eb !important;
+}
+.btn-login-green {
+  background: #167e3c;
+  color: #ffffff;
+  font-size: 16px;
+  font-weight: 800;
+  border-radius: 9px;
+  padding: 10px 18px;
+}
+.btn-login-green:hover {
+  background: #146c34;
+}
+.auth-hint {
+  margin: 4px 0 0;
+  font-size: 11.5px;
+  text-align: center;
+  color: #e2e8f0;
+  opacity: 0.92;
+}
+
+/* خلفية المركب على شاشة القفل أيضاً */
+.lock-overlay {
+  background:
+    linear-gradient(180deg, rgba(11, 23, 48, 0.72) 0%, rgba(11, 23, 48, 0.84) 100%),
+    url("/resources/login_bg.jpg") center bottom / cover no-repeat;
+}
+
+/* 11. بطاقات مركز المتابعة المطابقة لـ PendingPage._card في الديسكتوب */
+.fu-cards-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.fu-tagged-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.fu-tag-pill {
+  align-self: flex-start;
+  color: #ffffff;
+  border-radius: 9px;
+  padding: 2px 14px;
+  font-size: 12px;
+  font-weight: 800;
+}
+.fu-card {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-right: 5px solid var(--fu-accent, #d97706);
+  border-radius: 11px;
+  padding: 10px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.04);
+  transition: box-shadow 0.14s ease, transform 0.12s ease;
+}
+.fu-card:hover {
+  box-shadow: 0 4px 14px rgba(15, 23, 42, 0.08);
+  transform: translateY(-1px);
+}
+.fu-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.fu-card-head-main {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  flex: 1;
+  min-width: 220px;
+}
+.fu-card-title {
+  font-size: 14.5px;
+  font-weight: 800;
+  color: #0f172a;
+}
+.fu-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 9px;
+  padding: 2px 10px;
+  font-size: 11.5px;
+  font-weight: 800;
+  white-space: nowrap;
+}
+.fu-card-meta {
+  font-size: 12.5px;
+  color: #334155;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: center;
+}
+.fu-card-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 4px;
+  border-top: 1px dashed #eef2f7;
+}
+
+/* 12. فرز وتغيير عرض الأعمدة في جميع الجداول (مطابق لـ ui_table.py) */
+thead th.sortable-th {
+  position: relative;
+  cursor: pointer;
+  user-select: none;
+  padding-left: 16px;
+}
+thead th .sort-ind {
+  display: inline-block;
+  margin-right: 4px;
+  font-size: 10px;
+  color: #f6c967;
+}
+thead th .col-resizer {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 7px;
+  height: 100%;
+  cursor: col-resize;
+  z-index: 3;
+}
+thead th .col-resizer:hover,
+thead th .col-resizer.resizing {
+  background: rgba(217, 164, 65, 0.55);
+}
+
 /* الوضع الليلي الاختياري (Dark Mode) */
 html.dark-theme {
   --bg: #0b1220;

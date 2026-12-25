@@ -10,34 +10,32 @@
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
-  <!-- شاشة الدخول / أول تشغيل -->
+  <!-- شاشة الدخول / أول تشغيل (مطابقة لشاشة الديسكتوب بصورة المركب login_bg.jpg والكارت الزجاجي) -->
   <section id="auth-screen" class="auth-screen hidden" aria-label="تسجيل الدخول">
+    <img src="/resources/logo.png" alt="شعار سجم القدير" class="auth-corner-logo" />
     <div class="auth-card">
-      <div class="auth-brand">
-        <img src="/resources/app_icon.png" alt="شعار النظام" class="auth-logo" />
-        <div>
-          <h1>نظام إدارة المكاتبات والإشارات</h1>
-          <p class="muted">نسخة الويب المحلية (127.0.0.1) — تعمل بدون إنترنت</p>
-        </div>
+      <div class="auth-brand-desktop">
+        <h1>نظام إدارة ومتابعة المكاتبات والإشارات</h1>
+        <div class="auth-ship-name">سجم القدير</div>
+        <div class="auth-gold-line"></div>
       </div>
 
       <form id="login-form" class="form-stack hidden" autocomplete="on">
-        <h2>تسجيل الدخول</h2>
         <label class="field">
           <span>اسم المستخدم</span>
-          <input name="username" type="text" required autocomplete="username" />
+          <input name="username" type="text" required autocomplete="username" placeholder="أدخل اسم المستخدم" />
         </label>
         <label class="field">
           <span>كلمة المرور</span>
-          <input name="password" type="password" required autocomplete="current-password" />
+          <input name="password" type="password" required autocomplete="current-password" placeholder="أدخل كلمة المرور" />
         </label>
         <div id="login-error" class="alert alert-danger hidden" role="alert"></div>
-        <button type="submit" class="btn btn-primary btn-lg">دخول</button>
-        <p class="muted" style="margin:0;font-size:12px;text-align:center">🔒 الجلسة محمية بقفل تلقائي بعد 5 محاولات فاشلة</p>
+        <button type="submit" class="btn btn-login-green btn-lg">دخول</button>
+        <p class="auth-hint">🔒 نسخة الويب المحلية — تعمل بدون إنترنت • محمية بقفل تلقائي</p>
       </form>
 
       <form id="firstrun-form" class="form-stack hidden">
-        <h2>إعداد النظام لأول مرة — إنشاء حساب المدير</h2>
+        <h2 style="margin:0 0 4px;font-size:15px;color:#fff;text-align:center">إعداد النظام لأول مرة — إنشاء حساب المدير</h2>
         <label class="field">
           <span>اسم المستخدم (للدخول)</span>
           <input name="username" type="text" required placeholder="مثال: admin" />
@@ -51,8 +49,8 @@
           <input name="password" type="password" required minlength="8" />
         </label>
         <div id="firstrun-error" class="alert alert-danger hidden" role="alert"></div>
-        <button type="submit" class="btn btn-primary btn-lg">إنشاء الحساب وبدء العمل</button>
-        <div style="text-align:center;margin-top:6px;padding-top:10px;border-top:1px solid var(--border)">
+        <button type="submit" class="btn btn-login-green btn-lg">إنشاء الحساب وبدء العمل</button>
+        <div style="text-align:center;margin-top:6px;padding-top:10px;border-top:1px solid rgba(255,255,255,0.2)">
           <label class="btn btn-secondary btn-sm" style="cursor:pointer">
             ♻️ لدي نسخة احتياطية قديمة — استعادتها (ZIP / CSBAK)
             <input id="firstrun-restore-input" type="file" accept=".zip,.csbak" class="hidden" />

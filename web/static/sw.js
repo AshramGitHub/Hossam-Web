@@ -1,5 +1,5 @@
-const CACHE_NAME = 'sajm-alqadeer-static-v3';
-const STATIC_ASSETS = ['/static/styles.css', '/static/app.js', '/resources/app_icon.png', '/resources/logo.png'];
+const CACHE_NAME = 'sajm-alqadeer-static-v4';
+const STATIC_ASSETS = ['/static/styles.css', '/static/app.js', '/resources/app_icon.png', '/resources/logo.png', '/resources/login_bg.jpg'];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE_NAME).then((c) => c.addAll(STATIC_ASSETS)).catch(() => {}));
