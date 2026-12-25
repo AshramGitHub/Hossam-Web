@@ -50,47 +50,50 @@ echo.
 
 :check_venv
 echo [2/4] Checking Python environment...
-if not exist ".venv\Scripts\python.exe" (
-  echo [INFO] Preparing Python virtual environment for the first time...
-  set "PYCMD="
-  py --version >nul 2>&1
-  if not errorlevel 1 set "PYCMD=py"
-  if not defined PYCMD (
-    python --version >nul 2>&1
-    if not errorlevel 1 set "PYCMD=python"
-  )
-  if not defined PYCMD (
-    for /d %%D in ("%LOCALAPPDATA%\Programs\Python\Python3*") do (
-      if exist "%%D\python.exe" set "PYCMD=%%D\python.exe"
-    )
-  )
-  if not defined PYCMD (
-    for /d %%D in ("%LOCALAPPDATA%\Python\pythoncore-3.*") do (
-      if exist "%%D\python.exe" set "PYCMD=%%D\python.exe"
-    )
-  )
-  if not defined PYCMD (
-    for /d %%D in ("C:\Program Files\Python3*" "C:\Python3*") do (
-      if exist "%%D\python.exe" set "PYCMD=%%D\python.exe"
-    )
-  )
-  if not defined PYCMD (
-    for /d %%D in ("%LOCALAPPDATA%\Microsoft\WindowsApps\PythonSoftwareFoundation.Python.3.*") do (
-      if exist "%%D\python.exe" set "PYCMD=%%D\python.exe"
-    )
-  )
-  if not defined PYCMD (
-    echo [ERROR] Python was not found. Please install Python 3.11 or newer.
-    pause
-    exit /b 1
-  )
-  "%PYCMD%" -m venv .venv
-  if errorlevel 1 (
-    echo [ERROR] Failed to create Python virtual environment.
-    pause
-    exit /b 1
+if exist ".venv\Scripts\python.exe" goto :check_pkgs
+
+echo [INFO] Preparing Python virtual environment for the first time...
+set "PYCMD="
+py --version >nul 2>&1
+if not errorlevel 1 set "PYCMD=py"
+if not defined PYCMD (
+  python --version >nul 2>&1
+  if not errorlevel 1 set "PYCMD=python"
+)
+if not defined PYCMD (
+  for /d %%D in ("%LOCALAPPDATA%\Programs\Python\Python3*") do (
+    if exist "%%D\python.exe" set "PYCMD=%%D\python.exe"
   )
 )
+if not defined PYCMD (
+  for /d %%D in ("%LOCALAPPDATA%\Python\pythoncore-3.*") do (
+    if exist "%%D\python.exe" set "PYCMD=%%D\python.exe"
+  )
+)
+if not defined PYCMD (
+  for /d %%D in ("C:\Program Files\Python3*" "C:\Python3*") do (
+    if exist "%%D\python.exe" set "PYCMD=%%D\python.exe"
+  )
+)
+if not defined PYCMD (
+  for /d %%D in ("%LOCALAPPDATA%\Microsoft\WindowsApps\PythonSoftwareFoundation.Python.3.*") do (
+    if exist "%%D\python.exe" set "PYCMD=%%D\python.exe"
+  )
+)
+if not defined PYCMD (
+  echo [ERROR] Python was not found. Please install Python 3.11 or newer.
+  pause
+  exit /b 1
+)
+echo [INFO] Using Python: %PYCMD%
+"%PYCMD%" -m venv .venv
+if errorlevel 1 (
+  echo [ERROR] Failed to create Python virtual environment.
+  pause
+  exit /b 1
+)
+
+:check_pkgs
 
 echo [3/4] Checking required packages...
 fc /b "requirements.txt" ".venv\requirements.installed.txt" >nul 2>&1
