@@ -624,6 +624,7 @@
   // Topbar Refresh, Dark Mode, Manual Lock & Ctrl+L
   $("#btn-refresh-top")?.addEventListener("click", async () => {
     try {
+      invalidateLookupsCache();
       const b = await api("/api/bootstrap");
       if (b.authenticated) {
         state.boot.unread_notifications = b.unread_notifications;
@@ -1526,7 +1527,13 @@
     }
   }
 
-  async function loadRecordLookups() {
+  function invalidateLookupsCache() {
+    state.lookupsCache = null;
+    state.yearsCache = null;
+  }
+
+  async function loadRecordLookups(force = false) {
+    if (!force && state.lookupsCache) return state.lookupsCache;
     const [ent, br, dep, per, pos] = await Promise.all([
       api("/api/lookups/entity?active_only=true"),
       api("/api/lookups/branch?active_only=true"),
@@ -1534,31 +1541,43 @@
       api("/api/lookups/person?active_only=true"),
       api("/api/lookups/position?active_only=true"),
     ]);
-    return {
+    state.lookupsCache = {
       entities: ent.rows || [],
       branches: br.rows || [],
       departments: dep.rows || [],
       persons: per.rows || [],
       positions: pos.rows || [],
     };
+    return state.lookupsCache;
   }
 
   const REC_COLUMNS = [
-    { key: "fav", label: "⭐", locked: false },
+    { key: "id", label: "#", locked: false, defaultHidden: true },
     { key: "type", label: "النوع", locked: false },
     { key: "number", label: "الرقم", locked: true },
-    { key: "title", label: "العنوان", locked: false },
     { key: "date", label: "التاريخ", locked: false },
-    { key: "party", label: "الجهة", locked: false },
-    { key: "status", label: "الحالة", locked: false },
-    { key: "attachments", label: "المرفقات / الربط", locked: false },
+    { key: "received", label: "تاريخ الاستلام", locked: false, defaultHidden: true },
+    { key: "title", label: "العنوان", locked: false },
+    { key: "seen", label: "اطلاع القائد", locked: false },
+    { key: "from", label: "الجهة الوارد منها", locked: false },
+    { key: "directed", label: "الجهة الوارد إليها", locked: false },
+    { key: "to", label: "الجهة الصادر إليها", locked: false },
+    { key: "response", label: "الرد", locked: false },
+    { key: "responsible", label: "المسؤول عن الرد", locked: false },
+    { key: "present", label: "العرض", locked: false },
+    { key: "branches", label: "الأفرع", locked: false },
+    { key: "department", label: "الأقسام", locked: false },
+    { key: "attachments", label: "المرفقات", locked: false },
+    { key: "links", label: "المراسلات المرتبطة", locked: false },
+    { key: "fav", label: "⭐", locked: false },
     { key: "actions", label: "إجراءات", locked: true },
   ];
 
   function getRecColPrefs(kind) {
     const uname = state.boot?.user?.username || "anon";
-    const storageKey = `cs_cols_${uname}_${kind}`;
+    const storageKey = `cs_cols_v2_${uname}_${kind}`;
     const defOrder = REC_COLUMNS.map((c) => c.key);
+    const defHidden = new Set(REC_COLUMNS.filter((c) => c.defaultHidden).map((c) => c.key));
     try {
       const raw = JSON.parse(localStorage.getItem(storageKey) || "null");
       if (raw && Array.isArray(raw.order)) {
@@ -1571,12 +1590,12 @@
         return { order: valid, hidden };
       }
     } catch (_) {}
-    return { order: defOrder, hidden: new Set() };
+    return { order: defOrder, hidden: defHidden };
   }
 
   function saveRecColPrefs(kind, order, hiddenSet) {
     const uname = state.boot?.user?.username || "anon";
-    const storageKey = `cs_cols_${uname}_${kind}`;
+    const storageKey = `cs_cols_v2_${uname}_${kind}`;
     try {
       localStorage.setItem(storageKey, JSON.stringify({ order, hidden: Array.from(hiddenSet) }));
     } catch (_) {}
@@ -1869,17 +1888,78 @@
           </thead>
           <tbody>
             ${data.rows.length ? data.rows.map((r) => {
-              const openPres = (r.wf?.tasks || []).find((t) => t.status !== "completed" && t.id);
-              const openResp = (r.wf?.resp_tasks || []).find((t) => t.status !== "completed" && t.id);
+              const wf = r.wf || {};
+              const tasks = wf.tasks || [];
+              const respTasks = wf.resp_tasks || [];
+              const openPres = tasks.find((t) => t.status !== "completed" && t.id);
+              const openResp = respTasks.find((t) => t.status !== "completed" && t.id);
+
+              // الجهات (وارد منها / وارد إليها / صادر إليها)
+              const fromTxt = r.type === "وارد"
+                ? (r.origin_entity_id ? entName(r.origin_entity_id) : (r.party || "—"))
+                : "—";
+              const directedTxt = r.type === "وارد"
+                ? (wf.directed || wf.intended || (r.intended_entity_id ? entName(r.intended_entity_id) : "—"))
+                : "—";
+              const toTxt = r.type === "صادر"
+                ? (wf.recipients || (r.recipient_entity_id ? entName(r.recipient_entity_id) : (r.party || "—")))
+                : "—";
+
+              // الرد والمسؤول عن الرد
+              const respInfo = wf.response || {};
+              let respHtml = `<span class="muted">—</span>`;
+              if (r.response_required || respInfo.label) {
+                const rLbl = respInfo.label || (r.response_status === "issued" ? "تم الرد" : (r.response_status === "closed" ? "مغلق" : "مطلوب رد"));
+                const rState = respInfo.state || r.response_status || "";
+                const rCls = (rState === "overdue") ? "badge-danger" : (rState === "issued" || rState === "closed" || rState === "completed") ? "badge-success" : "badge-warning";
+                respHtml = `<span class="badge ${rCls}">${esc(rLbl)}</span>${r.response_deadline ? `<div class="muted" style="font-size:11px">${esc(r.response_deadline)}</div>` : ""}`;
+              }
+              const responsibleTxt = wf.responsible_with_replies || wf.responsible || "—";
+
+              // العرض
+              let presHtml = `<span class="muted">—</span>`;
+              if (tasks.length) {
+                const doneP = tasks.filter((t) => t.status === "completed").length;
+                const allDoneP = doneP === tasks.length;
+                presHtml = `<span class="badge ${allDoneP ? "badge-success" : "badge-warning"}">${allDoneP ? "✔ تم العرض" : `⏳ ${doneP}/${tasks.length}`}</span>`;
+              } else if (r.presentation_required) {
+                presHtml = `<span class="badge badge-warning">مطلوب عرض</span>`;
+              }
+
+              // الأفرع
+              const branchNames = (wf.targets || [])
+                .filter((t) => t.type === "branch" || t.target_type === "branch")
+                .map((t) => t.name || t.target_name || brName(t.id || t.target_id))
+                .filter(Boolean);
+              const branchesTxt = branchNames.length ? branchNames.join("، ") : "—";
+
+              // اطلع القائد
+              const seenHtml = r.seen_by_co
+                ? `<span class="badge badge-success">✔ Seen by CO</span>`
+                : `<span class="badge badge-neutral">جديد</span>`;
+
+              // المراسلات المرتبطة
+              const linksTxt = wf.links || (r.related_count ? `🔗 ${r.related_count}` : "—");
+
               const cells = {
-                fav: `<button class="btn btn-ghost btn-sm fav-btn" data-id="${r.id}" title="تمييز كمهمة">${r.favorites.length ? "⭐" : "☆"}</button>`,
+                id: `<span class="muted">${r.id}</span>`,
                 type: `<span class="badge ${r.type === "وارد" ? "badge-info" : "badge-neutral"}">${esc(r.type)}</span>${r.is_copy ? ` <span class="badge badge-neutral" title="صورة">صورة</span>` : ""}`,
                 number: `<strong>${esc(r.number)}</strong>`,
-                title: `<div>${esc(r.title)}</div>${r.wf?.responsible_with_replies ? `<div class="muted" style="font-size:11px">${esc(r.wf.responsible_with_replies)}</div>` : ""}`,
-                date: esc(r.correspondence_date || "—"),
-                party: esc(r.party || "—"),
-                status: `<span class="badge ${r.status === "مغلق" ? "badge-success" : "badge-warning"}">${esc(r.status)}</span>${r.seen_by_co ? ` <span class="badge badge-info" title="شاهدها القائد">👁</span>` : ""}`,
-                attachments: `${r.attachments.length ? `<span class="badge badge-neutral">📎 ${r.attachments.length}</span> ` : ""}${r.related_count ? `<span class="badge badge-info" title="سجلات مرتبطة">🔗 ${r.related_count}</span>` : ""}${!r.attachments.length && !r.related_count ? "—" : ""}`,
+                date: esc(r.correspondence_date || r.date || "—"),
+                received: esc(r.received_at ? String(r.received_at).slice(0, 10) : "—"),
+                title: `<strong>${esc(r.title)}</strong>`,
+                seen: seenHtml,
+                from: esc(fromTxt),
+                directed: esc(directedTxt),
+                to: esc(toTxt),
+                response: respHtml,
+                responsible: `<span style="font-size:12px">${esc(responsibleTxt)}</span>`,
+                present: presHtml,
+                branches: `<span style="font-size:12px">${esc(branchesTxt)}</span>`,
+                department: esc(r.department || (r.department_id ? depName(r.department_id) : "—")),
+                attachments: r.attachments.length ? `<span class="badge badge-info">📎 ${r.attachments.length}</span>` : `<span class="muted">—</span>`,
+                links: linksTxt !== "—" ? `<span class="badge badge-neutral" style="white-space:normal">${esc(linksTxt)}</span>` : `<span class="muted">—</span>`,
+                fav: `<button class="btn btn-ghost btn-sm fav-btn" data-id="${r.id}" title="تمييز كمهمة">${r.favorites.length ? "⭐" : "☆"}</button>`,
                 actions: `<div class="actions-row" style="flex-wrap:wrap">
                   <button class="btn btn-sm btn-secondary view-rec-btn" data-id="${r.id}">تفاصيل</button>
                   ${openPres && canCompWf ? `<button class="btn btn-sm btn-success quick-done-btn" data-pid="${openPres.id}" title="إتمام العرض المعلّق">📋 تم العرض</button>` : ""}
@@ -1888,7 +1968,7 @@
                   ${can("delete") ? `<button class="btn btn-sm btn-danger-outline del-rec-btn" data-id="${r.id}">حذف</button>` : ""}
                 </div>`,
               };
-              return `<tr class="rec-data-row" data-rec-id="${r.id}" title="اضغط مرتين لفتح المرفق">${canSeen ? `<td><input type="checkbox" class="rec-row-chk" value="${r.id}" /></td>` : ""}${visibleCols.map((k) => `<td>${cells[k]}</td>`).join("")}</tr>`;
+              return `<tr class="rec-data-row" data-rec-id="${r.id}" title="اضغط مرتين لفتح المرفق">${canSeen ? `<td><input type="checkbox" class="rec-row-chk" value="${r.id}" /></td>` : ""}${visibleCols.map((k) => `<td>${cells[k] ?? "—"}</td>`).join("")}</tr>`;
             }).join("") : `<tr><td colspan="${visibleCols.length + (canSeen ? 1 : 0)}" class="empty-cell">
               <div style="margin-bottom:8px">لا توجد سجلات مطابقة.</div>
               <div class="actions-row" style="justify-content:center;flex-wrap:wrap">
@@ -4539,9 +4619,9 @@
       </div>
 
       <div class="gauge-grid">
-        ${renderOdometerGauge("عدد الطلعات", sum.count ?? allRows.length, "طلعة", Math.max(20, (sum.count ?? allRows.length) * 1.25), "#2563eb")}
-        ${renderOdometerGauge("إجمالي ساعات الإبحار", sum.hours ?? 0, "ساعة", Math.max(100, (sum.hours ?? 0) * 1.25), "#059669")}
+        ${renderOdometerGauge("عدد الطلعات", sum.count ?? allRows.length, "طلعة", Math.max(20, (sum.count ?? allRows.length) * 1.25), "#1d4ed8")}
         ${renderOdometerGauge("إجمالي الأميال البحرية", sum.miles ?? 0, "ميل بحري", Math.max(500, (sum.miles ?? 0) * 1.25), "#d97706")}
+        ${renderOdometerGauge("إجمالي ساعات الإبحار", sum.hours ?? 0, "ساعة", Math.max(100, (sum.hours ?? 0) * 1.25), "#15803d")}
       </div>
 
       <div class="dash-seg-bar" role="tablist">
@@ -5275,6 +5355,7 @@
     const kind = state.lookupKind;
     const isPerson = kind === "person" || kind === "voyage_crew";
     const isDept = kind === "department";
+    const isManualOrder = kind === "entity" || kind === "branch" || kind === "position";
     const [data, brRes] = await Promise.all([
       api(`/api/lookups/${kind}?active_only=false`),
       (isPerson || isDept) ? api("/api/lookups/branch?active_only=true") : Promise.resolve({ rows: [] }),
@@ -5305,17 +5386,20 @@
       </form>
       <div class="table-wrap">
         <table>
-          <thead><tr><th>الاسم</th>${(isDept || isPerson) ? "<th>الفرع</th>" : ""}<th>الحالة</th><th>إجراءات</th></tr></thead>
+          <thead><tr>${isManualOrder ? `<th style="width:52px;text-align:center">#</th>` : ""}<th>الاسم</th>${(isDept || isPerson) ? "<th>الفرع</th>" : ""}<th>الحالة</th><th>إجراءات</th></tr></thead>
           <tbody>
             ${rows.length ? rows.map((r, idx) => `
               <tr>
+                ${isManualOrder ? `<td style="text-align:center;font-weight:700;color:var(--navy)">${idx + 1}</td>` : ""}
                 <td><strong>${esc(r.label || r.name)}</strong></td>
                 ${(isDept || isPerson) ? `<td>${esc(brMap[r.branch_id] || "—")}</td>` : ""}
                 <td><span class="badge ${r.is_active ? "badge-success" : "badge-neutral"}">${r.is_active ? "نشط" : "معطّل"}</span></td>
                 <td>
                   <div class="actions-row">
-                    ${idx > 0 ? `<button class="btn btn-sm btn-ghost move-lk-btn" data-id="${r.id}" data-dir="-1" title="تحريك لأعلى">▲</button>` : ""}
-                    ${idx < rows.length - 1 ? `<button class="btn btn-sm btn-ghost move-lk-btn" data-id="${r.id}" data-dir="1" title="تحريك لأسفل">▼</button>` : ""}
+                    ${isManualOrder && idx > 0 ? `<button class="btn btn-sm btn-ghost moveto-lk-btn" data-id="${r.id}" data-pos="0" title="نقل للأول">⤒</button>` : ""}
+                    ${isManualOrder && idx > 0 ? `<button class="btn btn-sm btn-ghost move-lk-btn" data-id="${r.id}" data-dir="-1" title="تحريك لأعلى">▲</button>` : ""}
+                    ${isManualOrder && idx < rows.length - 1 ? `<button class="btn btn-sm btn-ghost move-lk-btn" data-id="${r.id}" data-dir="1" title="تحريك لأسفل">▼</button>` : ""}
+                    ${isManualOrder ? `<button class="btn btn-sm btn-ghost jump-lk-btn" data-id="${r.id}" data-cur="${idx + 1}" data-max="${rows.length}" title="نقل إلى ترتيب محدد">🔢 #</button>` : ""}
                     <button class="btn btn-sm btn-secondary edit-lk-btn" data-idx="${idx}">✏️ تعديل</button>
                     ${kind === "position" ? `<button class="btn btn-sm btn-primary holders-lk-btn" data-id="${r.id}" data-name="${esc(r.name)}">👥 المصرّح لهم</button>` : ""}
                     <button class="btn btn-sm btn-ghost toggle-lk-btn" data-id="${r.id}" data-active="${r.is_active ? "0" : "1"}">${r.is_active ? "تعطيل" : "تفعيل"}</button>
@@ -5323,7 +5407,7 @@
                   </div>
                 </td>
               </tr>
-            `).join("") : `<tr><td colspan="${(isDept || isPerson) ? 4 : 3}" class="empty-cell">القائمة فارغة.</td></tr>`}
+            `).join("") : `<tr><td colspan="${(isDept || isPerson) ? 4 : (isManualOrder ? 4 : 3)}" class="empty-cell">القائمة فارغة.</td></tr>`}
           </tbody>
         </table>
       </div>
@@ -5342,6 +5426,7 @@
       if (fd.get("rank")) body.rank = String(fd.get("rank")).trim();
       try {
         await api(`/api/lookups/${kind}`, { method: "POST", body });
+        invalidateLookupsCache();
         toast("تمت الإضافة.", "success");
         renderLookups(root);
       } catch (ex) { toast(ex.message, "error"); }
@@ -5349,14 +5434,38 @@
     $$(".move-lk-btn", root).forEach((b) => b.addEventListener("click", async () => {
       try {
         await api(`/api/lookups/${kind}/${b.dataset.id}/move`, { method: "POST", body: { direction: Number(b.dataset.dir) } });
+        invalidateLookupsCache();
         renderLookups(root);
       } catch (ex) { toast(ex.message, "error"); }
     }));
-    $$(".edit-lk-btn", root).forEach((b) => b.addEventListener("click", () => openLookupEditModal(kind, rows[Number(b.dataset.idx)], () => renderLookups(root))));
+    $$(".moveto-lk-btn", root).forEach((b) => b.addEventListener("click", async () => {
+      try {
+        await api(`/api/lookups/${kind}/${b.dataset.id}/move-to`, { method: "POST", body: { target_index: Number(b.dataset.pos) } });
+        invalidateLookupsCache();
+        renderLookups(root);
+      } catch (ex) { toast(ex.message, "error"); }
+    }));
+    $$(".jump-lk-btn", root).forEach((b) => b.addEventListener("click", async () => {
+      const maxN = Number(b.dataset.max) || 1;
+      const val = window.prompt(`أدخل الترتيب المطلوب (من 1 إلى ${maxN}):`, b.dataset.cur);
+      if (val === null) return;
+      const idx1 = parseInt(val, 10);
+      if (Number.isNaN(idx1) || idx1 < 1 || idx1 > maxN) {
+        toast(`أدخل رقماً صحيحاً بين 1 و ${maxN}.`, "error");
+        return;
+      }
+      try {
+        await api(`/api/lookups/${kind}/${b.dataset.id}/move-to`, { method: "POST", body: { target_index: idx1 - 1 } });
+        invalidateLookupsCache();
+        renderLookups(root);
+      } catch (ex) { toast(ex.message, "error"); }
+    }));
+    $$(".edit-lk-btn", root).forEach((b) => b.addEventListener("click", () => openLookupEditModal(kind, rows[Number(b.dataset.idx)], () => { invalidateLookupsCache(); renderLookups(root); })));
     $$(".holders-lk-btn", root).forEach((b) => b.addEventListener("click", () => openPositionHoldersModal(Number(b.dataset.id), b.dataset.name)));
     $$(".toggle-lk-btn", root).forEach((b) => b.addEventListener("click", async () => {
       try {
         await api(`/api/lookups/${kind}/${b.dataset.id}/active`, { method: "POST", body: { active: b.dataset.active === "1" } });
+        invalidateLookupsCache();
         renderLookups(root);
       } catch (ex) { toast(ex.message, "error"); }
     }));
@@ -5364,6 +5473,7 @@
       if (!(await confirmAction("حذف العنصر؟"))) return;
       try {
         await api(`/api/lookups/${kind}/${b.dataset.id}`, { method: "DELETE" });
+        invalidateLookupsCache();
         toast("تم الحذف.", "success");
         renderLookups(root);
       } catch (ex) { toast(ex.message, "error"); }
