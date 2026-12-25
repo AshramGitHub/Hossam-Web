@@ -32,6 +32,8 @@ PERMISSIONS: dict[str, frozenset[str]] = {
     # التوزيع الإلكتروني: الدور وحده لا يمنح حق الاطلاع على توزيعة؛ الحق يأتي من ربط الحساب بفرد و/أو فرع (distribution.py).
     # المدير يرى كل التوزيعات، والمحرر والمشاهد داخل نطاق ارتباطهما فقط. الربط لا يمنح أي صلاحية إدارية.
     "distribution_receive": frozenset({"admin", "editor", "viewer"}),
+    "visits_manage": frozenset({"admin", "editor", "viewer"}),
+    "voyages_manage": frozenset({"admin", "editor", "viewer"}),
     "self_service": frozenset({"admin", "editor", "viewer"}),                # تغيير كلمة مرور حسابه
 }
 

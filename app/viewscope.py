@@ -113,10 +113,51 @@ def _account_row(s, user: User) -> dict:
 
 
 def list_accounts() -> list[dict]:
-    """الحسابات النشطة فقط (لاختيار «عرض حساب شخص»): الحساب المعطّل لا يستقبل مهامًا ولا يؤكد اطلاعًا فلا متأخرات تُتابَع باسمه. للمدير فقط."""
+    """الحسابات النشطة فقط (لاختيار «عرض حساب شخص»): مرتّبة حسب ترتيب الأفرع، ومن بلا فرع في الأواخر حسب ترتيب العمل الإضافي."""
     security.require("manage_users")
     with Session() as s:
-        return [_account_row(s, u) for u in s.scalars(select(User).where(User.is_active.is_(True)).order_by(User.full_name, User.username))]
+        users = list(s.scalars(select(User).where(User.is_active.is_(True))).all())
+        persons = {p.id: p for p in s.scalars(select(Person)).all()}
+        branches = {b.id: b for b in s.scalars(select(Branch)).all()}
+        positions = {p.id: p for p in s.scalars(select(Position)).all()}
+        pos_by_person: dict[int, list[Position]] = {}
+        for pp in s.scalars(select(PositionPerson).where(PositionPerson.valid_to.is_(None))).all():
+            pos = positions.get(pp.position_id)
+            if pos is not None:
+                pos_by_person.setdefault(pp.person_id, []).append(pos)
+        for plist in pos_by_person.values():
+            plist.sort(key=lambda x: (1 if not (x.sort_order or 0) else 0, x.sort_order or 0, x.name or ""))
+
+        def sort_key(u: User) -> tuple:
+            person = persons.get(u.person_id) if u.person_id else None
+            bid = u.branch_id or (person.branch_id if person is not None else None)
+            branch = branches.get(bid) if bid else None
+            name_key = (u.full_name or u.username or "", u.username or "")
+            if branch is not None:
+                bo = branch.sort_order or 0
+                return (0, 1 if bo == 0 else 0, bo, branch.name or "", *name_key)
+            if person is not None:
+                plist = pos_by_person.get(person.id)
+                if plist:
+                    po = plist[0].sort_order or 0
+                    return (1, 1 if po == 0 else 0, po, plist[0].name or "", *name_key)
+            return (2, 0, 0, "", *name_key)
+
+        users.sort(key=sort_key)
+        out: list[dict] = []
+        for u in users:
+            person = persons.get(u.person_id) if u.person_id else None
+            branch = branches.get(u.branch_id) if u.branch_id else None
+            plist = pos_by_person.get(person.id, []) if person is not None else []
+            out.append({
+                "id": u.id, "username": u.username, "full_name": u.full_name or "", "role": u.role,
+                "role_label": security.ROLES.get(u.role, u.role),
+                "person": person.label if person is not None else "",
+                "branch": branch.name if branch is not None else "",
+                "positions": [p.name for p in sorted(plist, key=lambda x: (x.sort_order or 0, x.name or ""))],
+                "label": u.full_name or u.username,
+            })
+        return out
 
 
 def set_view_as(user_id: int) -> dict:

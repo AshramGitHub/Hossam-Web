@@ -20,7 +20,6 @@ from datetime import date, datetime, timedelta
 from datetime import time as dtime
 from pathlib import Path
 
-import pandas as pd
 from sqlalchemy import and_, func, or_, select, text, update
 from sqlalchemy.orm import selectinload
 
@@ -260,10 +259,34 @@ def logout() -> None:
     security.logout()
 
 
+def user_sort_key(s, user: User) -> tuple:
+    """مفتاح ترتيب موحّد للمستخدمين و«عرض حساب شخص»:
+    1) الحسابات المرتبطة بفرع (مباشرة أو عبر الشخص) حسب ترتيب الفرع (Branch.sort_order ثم الاسم).
+    2) الحسابات بدون فرع في الأواخر، مرتّبة حسب ترتيب العمل الإضافي للشخص صاحب الحساب (Position.sort_order ثم الاسم).
+    3) الحسابات بلا فرع وبلا عمل إضافي في النهاية أبجديًا."""
+    person = s.get(Person, user.person_id) if user.person_id else None
+    branch_id = user.branch_id or (person.branch_id if person is not None else None)
+    branch = s.get(Branch, branch_id) if branch_id else None
+    name_key = (user.full_name or user.username or "", user.username or "")
+    if branch is not None:
+        bo = branch.sort_order or 0
+        return (0, 1 if bo == 0 else 0, bo, branch.name or "", *name_key)
+    if person is not None:
+        pos = s.scalars(select(Position).join(PositionPerson, PositionPerson.position_id == Position.id).where(
+            PositionPerson.person_id == person.id, PositionPerson.valid_to.is_(None)
+        ).order_by(Position.sort_order == 0, Position.sort_order, Position.name)).first()
+        if pos is not None:
+            po = pos.sort_order or 0
+            return (1, 1 if po == 0 else 0, po, pos.name or "", *name_key)
+    return (2, 0, 0, "", *name_key)
+
+
 def list_users() -> list[User]:
     require("manage_users")
     with Session() as s:
-        return list(s.scalars(select(User).order_by(User.id)).all())
+        users = list(s.scalars(select(User)).all())
+        users.sort(key=lambda u: user_sort_key(s, u))
+        return users
 
 
 def commander_user_id() -> int | None:
@@ -519,25 +542,29 @@ def lookup_list(kind: str, active_only: bool = True, text: str = "", pool: str |
         return list(s.scalars(_ordered(query, kind, model)).all())
 
 
+MANUAL_ORDER_KINDS = ("entity", "branch", "position")
+
+
 def _ordered(query, kind: str, model):
-    """ترتيب القوائم: القيادة/الأفرع والأعمال الإضافية بالترتيب اليدوي (sort_order ثم الاسم)؛ الأقسام والأشخاص حسب ترتيب الفرع (الفرع الأول بأقسامه، ثم الثاني...)،
-    ومن بلا فرع في الآخر؛ وداخل كل مجموعة الترتيب الأبجدي. لا يُغيَّر أي ترتيب في قاعدة البيانات لمجرد العرض."""
-    if kind in ("branch", "position"):
-        return query.order_by(model.sort_order, model.name)
+    """ترتيب القوائم:
+    - الجهات / القيادة والأفرع / الأعمال الإضافية: بالترتيب اليدوي (sort_order ثم الاسم، وغير المرتّب 0 في الآخر).
+    - الأقسام والأشخاص (وطاقم الطلعات): حسب ترتيب الفرع (الفرع الأول بأقسامه/ضباطه، ثم الثاني...) ومن بلا فرع في الآخر."""
+    if kind in MANUAL_ORDER_KINDS:
+        return query.order_by(model.sort_order == 0, model.sort_order, model.name)
     if kind == "department" or kind in PERSON_KINDS:
         return (query.outerjoin(Branch, Branch.id == model.branch_id)
-                .order_by(Branch.id.is_(None), Branch.sort_order, Branch.name, model.name))
+                .order_by(Branch.id.is_(None), Branch.sort_order == 0, Branch.sort_order, Branch.name, model.name))
     return query.order_by(model.name)
 
 
 def lookup_set_order(kind: str, ordered_ids: list[int]) -> None:
-    """يحفظ الترتيب اليدوي (القيادة/الأفرع أو الأعمال الإضافية): ordered_ids بالترتيب المطلوب؛ ما لم يُذكر يلحق بالآخر بترتيبه الحالي. يُسنَد 1..n لكل العناصر."""
+    """يحفظ الترتيب اليدوي (الجهات أو القيادة/الأفرع أو الأعمال الإضافية): ordered_ids بالترتيب المطلوب؛ ما لم يُذكر يلحق بالآخر بترتيبه الحالي. يُسنَد 1..n لكل العناصر."""
     require("manage_lists")
-    if kind not in ("branch", "position"):
+    if kind not in MANUAL_ORDER_KINDS:
         raise AppError("هذه القائمة لا تدعم الترتيب اليدوي.")
     model = _model(kind)
     with Session() as s, s.begin():
-        current = list(s.scalars(select(model).order_by(model.sort_order, model.name)).all())
+        current = list(s.scalars(select(model).order_by(model.sort_order == 0, model.sort_order, model.name)).all())
         by_id = {o.id: o for o in current}
         wanted = [i for i in dict.fromkeys(ordered_ids) if i in by_id]
         final = [by_id[i] for i in wanted] + [o for o in current if o.id not in set(wanted)]
@@ -549,15 +576,33 @@ def lookup_set_order(kind: str, ordered_ids: list[int]) -> None:
 def lookup_move(kind: str, item_id: int, direction: int) -> None:
     """تحريك عنصر خطوة لأعلى (direction=-1) أو لأسفل (+1) في الترتيب اليدوي."""
     require("manage_lists")
+    if kind not in MANUAL_ORDER_KINDS:
+        raise AppError("هذه القائمة لا تدعم الترتيب اليدوي.")
     model = _model(kind)
     with Session() as s:
-        ids = [o.id for o in s.scalars(select(model).order_by(model.sort_order, model.name)).all()]
+        ids = [o.id for o in s.scalars(select(model).order_by(model.sort_order == 0, model.sort_order, model.name)).all()]
     if item_id not in ids:
         raise AppError("العنصر غير موجود.")
     i = ids.index(item_id)
     j = i + (1 if direction > 0 else -1)
     if 0 <= j < len(ids):
         ids[i], ids[j] = ids[j], ids[i]
+    lookup_set_order(kind, ids)
+
+
+def lookup_move_to(kind: str, item_id: int, target_index: int) -> None:
+    """نقل عنصر مباشرة إلى موضع محدد (0 = الأول، len-1 = الآخر) في الترتيب اليدوي."""
+    require("manage_lists")
+    if kind not in MANUAL_ORDER_KINDS:
+        raise AppError("هذه القائمة لا تدعم الترتيب اليدوي.")
+    model = _model(kind)
+    with Session() as s:
+        ids = [o.id for o in s.scalars(select(model).order_by(model.sort_order == 0, model.sort_order, model.name)).all()]
+    if item_id not in ids:
+        raise AppError("العنصر غير موجود.")
+    ids.remove(item_id)
+    pos = max(0, min(int(target_index), len(ids)))
+    ids.insert(pos, item_id)
     lookup_set_order(kind, ids)
 
 
@@ -725,7 +770,11 @@ def lookup_add(kind: str, name: str, branch_id: int | None = None, department_id
                rank: str = "", specialty: str = "", crew_category: str = "", position_ids=None, in_both: bool = False) -> int:
     """إضافة عنصر. المحرر يقدر يضيف جهة/قسم أثناء تسجيل مكاتبة، وباقي القوائم للمدير.
     للأشخاص: position_ids = أعمالهم الإضافية (None = بلا)، وin_both = إتاحة الشخص في القائمتين (طاقم السفينة وطاقم الطلعات)."""
-    me = require("add_list_item" if kind in ("entity", "department", "company") else "manage_lists")
+    perm = ("visits_manage" if kind in ("company", "visit_type")
+            else "voyages_manage" if kind == "voyage_category"
+            else "add_list_item" if kind in ("entity", "department")
+            else "manage_lists")
+    me = require(perm)
     model, name = _model(kind), _clean_name(name)
     with Session() as s, s.begin():
         if kind in PERSON_KINDS:
@@ -1798,7 +1847,8 @@ def unmark_seen(record_id: int, kind: str = "correspondence") -> None:
 
 
 # ---------------------------------------------------------------- الإشعارات
-_NOTIFY = ("create", "response_complete")
+_NOTIFY = ("create",)                       # الردود لم تعد إشعارات: الجديد ثم Seen فقط
+NOTIFY_RETENTION_DAYS = 30                  # المقروء الأقدم من ذلك يُحذف تلقائيًا
 
 
 _VISIT_NOTICES = ("visit_soon", "visit_today", "visit_needs_report")      # تنبيهات الزيارات (من «النظام»)
@@ -1844,7 +1894,7 @@ def _visible_events(s, me, after: int | None = None, limit: int | None = None) -
     تُحمَّل السجلات والمهام والزيارات دفعة واحدة لكل نوع (بدون استعلام لكل إشعار) حتى لا تبطؤ على السيرفر/الشبكة.
     «جديدة» تزول بإنجاز مهام السجل، «تم الرد» تزول لو أُعيد فتح الرد، Seen تزول لو أُلغي التعليم؛
     وما لا يحتاج إجراءً يبقى إشعار وروده (معلومة)."""
-    q = _notification_query(me.id, me.username, after).order_by(AuditLog.id.desc()).limit(2000)
+    q = _notification_query(me.id, me.username, after).order_by(AuditLog.id.desc()).limit(600)
     events, seen_keys = [], set()
     for a in s.scalars(q).all():
         key = (a.entity, a.entity_id, a.action)
@@ -1929,14 +1979,16 @@ def notification_count() -> int:
 
 
 def notifications(limit: int = 100) -> list[dict]:
-    """آخر الإشعارات السارية (المقروء وغير المقروء) مع نصها الجاهز للحساب الحالي فقط: مكاتبة/إشارة جديدة، تم الرد، وتنبيهات الزيارات والطلعات."""
+    """آخر الإشعارات السارية (المقروء الأقدم من NOTIFY_RETENTION_DAYS يومًا لا يظهر = يُمسح تلقائيًا) مع نصها الجاهز للحساب الحالي فقط: مكاتبة/إشارة جديدة، تم الرد، وتنبيهات الزيارات والطلعات."""
     me = require("view")
     out: list[dict] = []
+    cutoff = datetime.now() - timedelta(days=NOTIFY_RETENTION_DAYS)
     with Session() as s:
         user = s.get(User, me.id)
         read_id = user.notif_read_id if user else 0
         read = _individually_read(s, me.id)
-        events = _visible_events(s, me, None, limit)
+        events = [(a, r) for a, r in _visible_events(s, me, None, None)
+                  if a.id > read_id and a.id not in read or a.timestamp >= cutoff][: (limit or 10**9)]
         vrecs = [rec for a, rec in events if a.entity == "visit"]
         vdicts = {}
         if vrecs:
@@ -2270,6 +2322,7 @@ def _attachments_index(db: Path, tmp: Path) -> tuple[Path, Path]:
     finally:
         conn.close()
     rows = [(*r[:6], astore.display_for(r[7] or "link", r[8] or "", r[6]), r[7]) for r in rows]
+    import pandas as pd
     df = pd.DataFrame(rows, columns=["الوحدة", "النوع", "الرقم", "التاريخ", "العنوان", "اسم المرفق", "المسار / الرابط", "نوع المرفق"])
     df["نوع المرفق"] = df["نوع المرفق"].map({"link": "رابط/مسار", "file": "ملف منسوخ داخل البرنامج"}).fillna("")
     safe_df = df.copy()
@@ -2432,22 +2485,104 @@ def restore_from_archive(path, password: str = "") -> dict:
     return {"manifest": manifest, "safety": safety}
 
 
-def auto_backup(keep: int = 10) -> Path | None:
-    """نسخة تلقائية صامتة (قاعدة البيانات + الإعدادات) مرة كل يوم عند دخول المدير، ويُحتفظ بآخر `keep` نسخة فقط.
-    هذه نسخ داخل مجلد data؛ للحماية من فقد الجهاز استخدم «نسخة احتياطية وحفظها في مكان آخر»."""
+AUTO_BACKUP_KEEP_OPTIONS: tuple[int, ...] = (7, 14, 30)
+IDLE_LOCK_OPTIONS: tuple[tuple[int, str], ...] = (
+    (5, "بعد 5 دقائق"),
+    (10, "بعد 10 دقائق"),
+    (15, "بعد 15 دقيقة (موصى به)"),
+    (30, "بعد 30 دقيقة"),
+    (60, "بعد 60 دقيقة"),
+    (0, "معطّل (لا يقفل تلقائيًا)"),
+)
+
+
+def get_auto_backup_keep() -> int:
+    """عدد النسخ اليومية التلقائية التي يُحتفظ بها في data/backups/auto (الافتراضي 14 يومًا)."""
+    try:
+        val = int(_settings_read().get("auto_backup_keep", 14))
+        return val if val in AUTO_BACKUP_KEEP_OPTIONS else 14
+    except (TypeError, ValueError):
+        return 14
+
+
+def set_auto_backup_keep(keep: int) -> int:
     require("backup")
+    val = int(keep)
+    if val not in AUTO_BACKUP_KEEP_OPTIONS:
+        raise AppError("عدد الأيام المختار غير مدعوم.")
+    _settings_write(auto_backup_keep=val)
+    with Session() as s, s.begin():
+        _audit(s, "settings", "app", None, {"الاحتفاظ بالنسخ اليومية": val})
+    return val
+
+
+def get_idle_lock_minutes() -> int:
+    """مهلة قفل الشاشة التلقائي عند الخمول بالدقائق (الافتراضي 15 دقيقة؛ 0 = معطّل)."""
+    env_val = os.environ.get("CORRESPONDENCE_SESSION_IDLE_MINUTES")
+    if env_val is not None and str(env_val).strip() != "":
+        try:
+            return max(0, int(env_val))
+        except ValueError:
+            pass
+    raw = _settings_read().get("idle_lock_minutes")
+    if raw is None:
+        return 15
+    try:
+        val = int(raw)
+        return val if val in {m for m, _ in IDLE_LOCK_OPTIONS} else 15
+    except (TypeError, ValueError):
+        return 15
+
+
+def set_idle_lock_minutes(minutes: int) -> int:
+    require("manage_users")
+    val = int(minutes)
+    if val not in {m for m, _ in IDLE_LOCK_OPTIONS}:
+        raise AppError("مهلة القفل المختارة غير مدعومة.")
+    _settings_write(idle_lock_minutes=val)
+    with Session() as s, s.begin():
+        _audit(s, "settings", "app", None, {"قفل الخمول (دقائق)": val})
+    return val
+
+
+def verify_current_password(password: str) -> bool:
+    """التحقق من كلمة مرور الحساب الحالي لفتح شاشة القفل دون إنهاء الجلسة."""
+    me = security.current()
+    if me is None or not password:
+        return False
+    with Session() as s:
+        u = s.get(User, me.id)
+        if u is None or not u.is_active:
+            return False
+        return bool(security.verify_password(password, u.password_hash))
+
+
+def auto_backup(keep: int | None = None, *, force: bool = False, silent_any_user: bool = False) -> Path | None:
+    """نسخة يومية تلقائية صامتة (قاعدة البيانات + الإعدادات) عند أول فتح يوميًا، ويُحتفظ بآخر `keep` يوم فقط.
+    آمنة للعمل على مجلد مشترك (تتحقق مرة ثانية داخل db_lock حتى لا تتكرر لو فتح جهازان في نفس اللحظة)."""
+    if silent_any_user:
+        if security.current() is None:
+            return None
+    else:
+        require("backup")
+    keep_n = int(keep) if keep is not None else get_auto_backup_keep()
     folder = BACKUP_DIR / "auto"
     folder.mkdir(parents=True, exist_ok=True)
-    existing = sorted((p for p in folder.iterdir() if p.is_dir()), key=lambda p: p.stat().st_mtime)
-    if existing and (datetime.now().timestamp() - existing[-1].stat().st_mtime) < 20 * 3600:
-        return None
-    target = migrations.unique_dir(folder, "auto")
+    if not force:
+        existing = sorted((p for p in folder.iterdir() if p.is_dir()), key=lambda p: p.stat().st_mtime)
+        if existing and (datetime.now().timestamp() - existing[-1].stat().st_mtime) < 20 * 3600:
+            return None
     with db_lock():
+        if not force:
+            existing = sorted((p for p in folder.iterdir() if p.is_dir()), key=lambda p: p.stat().st_mtime)
+            if existing and (datetime.now().timestamp() - existing[-1].stat().st_mtime) < 20 * 3600:
+                return None
+        target = migrations.unique_dir(folder, "auto")
         migrations.backup_database(DB_PATH, target)
     if SETTINGS_PATH.exists():
         shutil.copy2(SETTINGS_PATH, target / "settings.json")
     _state_write(last_auto=clock.now())
-    for old in sorted((p for p in folder.iterdir() if p.is_dir()), key=lambda p: p.stat().st_mtime)[:-keep]:
+    for old in sorted((p for p in folder.iterdir() if p.is_dir()), key=lambda p: p.stat().st_mtime)[:-keep_n]:
         shutil.rmtree(old, ignore_errors=True)
     return target
 
@@ -2546,7 +2681,472 @@ def backup_status() -> dict:
         except Exception:
             return None
     last_export, last_auto, last_weekly = parse("last_export"), parse("last_auto"), parse("last_weekly")
+    auto_folder = BACKUP_DIR / "auto"
+    auto_count = sum(1 for p in auto_folder.iterdir() if p.is_dir()) if auto_folder.exists() else 0
     return {"last_export": last_export, "last_export_path": st.get("last_export_path", ""), "last_auto": last_auto,
+            "auto_count": auto_count, "auto_keep": get_auto_backup_keep(),
             "last_weekly": last_weekly, "last_weekly_path": st.get("last_weekly_path", ""),
             "weekly_dir": auto_backup_dir(),
             "days_since_export": (clock.now() - last_export).days if last_export else None}
+
+
+# ---------------------------------------------------------------- صيانة المرفقات (فحص الصحة + ترحيل المسارات + التحويل لمسار نسبي)
+def _path_exists(target: str) -> bool:
+    try:
+        return Path(target).exists()
+    except OSError:
+        return False
+
+
+def _match_prefix_replace(raw_path: str, old_prefix: str, new_prefix: str) -> str | None:
+    """يستبدل بادئة المسار القديم بالجديد مع تجاهل فروق / و \\ وحالة الأحرف على ويندوز. يرجع None لو لم يطابق."""
+    raw = (raw_path or "").strip()
+    old_p = (old_prefix or "").strip()
+    if not raw or not old_p or links.is_url(raw):
+        return None
+    is_win_old = os.name == "nt" or (len(old_p) >= 2 and old_p[1] == ":") or old_p.startswith("\\\\") or (len(raw) >= 2 and raw[1] == ":") or raw.startswith("\\\\")
+    old_sep = "\\" if is_win_old else "/"
+    raw_n = raw.replace("/", "\\") if is_win_old else raw.replace("\\", "/")
+    old_n = (old_p.replace("/", "\\") if is_win_old else old_p.replace("\\", "/")).rstrip(old_sep)
+    cmp_raw = raw_n.lower() if is_win_old else raw_n
+    cmp_old = old_n.lower() if is_win_old else old_n
+    if cmp_raw == cmp_old:
+        tail = ""
+    elif cmp_raw.startswith(cmp_old + old_sep):
+        tail = raw_n[len(old_n):]
+    else:
+        return None
+    new_s = (new_prefix or "").strip()
+    is_win_new = os.name == "nt" or (len(new_s) >= 2 and new_s[1] == ":") or new_s.startswith("\\\\")
+    new_sep = "\\" if is_win_new else "/"
+    new_n = (new_s.replace("/", "\\") if is_win_new else new_s.replace("\\", "/")).rstrip(new_sep)
+    tail_n = tail.replace("\\", new_sep).replace("/", new_sep)
+    return new_n + tail_n
+
+
+def check_attachments_health() -> dict:
+    """يفحص جميع مرفقات المكاتبات والإشارات وكشوف طاقم الطلعات ويرجع السليم والمفقود والروابط الخارجية (للمدير)."""
+    require("backup")
+    items: list[dict] = []
+    ok_cnt = broken_cnt = url_cnt = 0
+    with Session() as s:
+        for kind in KINDS:
+            spec = _spec(kind)
+            R, A, fk_name = spec["record"], spec["attachment"], spec["fk"]
+            fk_col = getattr(A, fk_name)
+            rows = s.execute(select(A, R.number, R.title).join(R, R.id == fk_col).where(R.is_deleted.is_(False)).order_by(A.id.desc())).all()
+            for att, rec_num, rec_title in rows:
+                att_kind = getattr(att, "kind", "link") or "link"
+                store = getattr(att, "store", "") or ""
+                try:
+                    resolved = astore.target_for(att_kind, store, att.file_path, allow_fallback=False)
+                    err = ""
+                except AppError as e:
+                    resolved, err = att.file_path, str(e)
+                if links.is_url(resolved):
+                    status, exists = "url", True
+                    url_cnt += 1
+                elif err:
+                    status, exists = "broken", False
+                    broken_cnt += 1
+                else:
+                    exists = _path_exists(resolved)
+                    status = "ok" if exists else "broken"
+                    if exists:
+                        ok_cnt += 1
+                    else:
+                        broken_cnt += 1
+                mode = ("منسوخ" if att_kind != "link" else "نسبي للبرنامج" if store == astore.STORE_RELATIVE
+                        else f"مخزن ({store})" if store else "رابط ويب" if status == "url" else "مسار مطلق")
+                is_external = (status == "ok" and mode == "مسار مطلق" and astore.to_relative_to_app(resolved) is None)
+                items.append({
+                    "kind": kind, "unit": spec["one"], "att_id": att.id, "record_id": getattr(att, fk_name),
+                    "number": rec_num or "", "title": rec_title or "", "file_name": att.file_name or "",
+                    "mode": mode, "stored": att.file_path or "", "resolved": resolved,
+                    "status": status, "exists": exists, "external": is_external, "error": err,
+                })
+        # كشوف طاقم الطلعات
+        from .database import Voyage
+        for v in s.scalars(select(Voyage).where(Voyage.is_deleted.is_(False), Voyage.crew_list_link != "")).all():
+            raw = (v.crew_list_link or "").strip()
+            resolved = astore.resolve_relative(raw) if raw.startswith(("./", "../", ".\\", "..\\")) else raw
+            if links.is_url(resolved):
+                status, exists = "url", True; url_cnt += 1
+            else:
+                exists = _path_exists(resolved)
+                status = "ok" if exists else "broken"
+                ok_cnt += int(exists); broken_cnt += int(not exists)
+            mode = "نسبي للبرنامج" if raw.startswith(("./", "../", ".\\", "..\\")) else "مسار مطلق"
+            is_external = (status == "ok" and mode == "مسار مطلق" and astore.to_relative_to_app(resolved) is None)
+            items.append({
+                "kind": "voyage", "unit": "طلعة إبحار", "att_id": v.id, "record_id": v.id,
+                "number": v.item_number or str(v.id), "title": v.name or "", "file_name": "كشف الطاقم",
+                "mode": mode, "stored": raw, "resolved": resolved,
+                "status": status, "exists": exists, "external": is_external, "error": "",
+            })
+    rel_cnt = sum(1 for x in items if x["mode"] in ("نسبي للبرنامج", "منسوخ") or x["mode"].startswith("مخزن"))
+    ext_cnt = sum(1 for x in items if x.get("external"))
+    conv_cnt = sum(1 for x in items if x["status"] == "ok" and x["mode"] == "مسار مطلق" and not x.get("external"))
+    return {
+        "total": len(items), "ok": ok_cnt, "broken": broken_cnt, "urls": url_cnt, "items": items,
+        "readiness": {"ready": rel_cnt + url_cnt, "convertible": conv_cnt, "external": ext_cnt, "broken": broken_cnt},
+    }
+
+
+def convert_attachments_to_relative(apply: bool = False) -> dict:
+    """يحوّل المرفقات ذات المسار المطلق الواقعة داخل مجلد البرنامج أو بجانبه (المجلد الأب) إلى مسار نسبي (store='relative')
+    بحيث تعمل تلقائيًا عند نقل البرنامج ومجلد المرفقات معًا إلى السيرفر أو أي مكان آخر."""
+    require("backup")
+    changes: list[tuple] = []
+    skipped = 0
+    with Session() as s:
+        for kind in KINDS:
+            spec = _spec(kind)
+            A = spec["attachment"]
+            for att in s.scalars(select(A).where(A.kind == "link")).all():
+                if att.store == astore.STORE_RELATIVE:
+                    continue
+                resolved = astore.display(att)
+                rel = astore.to_relative_to_app(resolved)
+                if rel is not None:
+                    changes.append((kind, att.id, att.file_path, astore.STORE_RELATIVE, rel, astore.resolve_relative(rel)))
+                else:
+                    skipped += 1
+        from .database import Voyage
+        for v in s.scalars(select(Voyage).where(Voyage.is_deleted.is_(False), Voyage.crew_list_link != "")).all():
+            raw = (v.crew_list_link or "").strip()
+            if raw.startswith(("./", "../", ".\\", "..\\")):
+                continue
+            rel = astore.to_relative_to_app(raw)
+            if rel is not None:
+                rel_s = rel if rel.startswith("../") else "./" + rel
+                changes.append(("voyage", v.id, raw, "", rel_s, astore.resolve_relative(rel_s)))
+    exists_after = sum(1 for c in changes if _path_exists(c[5]))
+    backup = None
+    if apply and changes:
+        backup = quick_backup()
+        with Session() as s, s.begin():
+            for kind, row_id, _old, new_store, new_path, _res in changes:
+                if kind == "voyage":
+                    from .database import Voyage
+                    v = s.get(Voyage, row_id)
+                    if v is not None:
+                        v.crew_list_link = new_path
+                else:
+                    att = s.get(_spec(kind)["attachment"], row_id)
+                    if att is not None:
+                        att.store = new_store
+                        att.file_path = new_path
+            _audit(s, "attachments_to_relative", "maintenance", None, {"المحول": len(changes), "موجود": exists_after})
+    return {"applied": apply, "matched": len(changes), "exists_after": exists_after, "skipped": skipped, "backup": backup}
+
+
+def relink_attachments_prefix(old_prefix: str, new_prefix: str, *, to_relative: bool = False, apply: bool = False) -> dict:
+    """يستبدل بادئة المسار القديم بالجديد في جميع المرفقات (المكاتبات والإشارات وكشوف الطلعات).
+    مع to_relative=True يحوّل المسار الناتج إلى مسار نسبي بجانب مجلد البرنامج (store='relative') متى أمكن."""
+    require("backup")
+    old_p = (old_prefix or "").strip()
+    new_p = (new_prefix or "").strip()
+    if not old_p:
+        raise AppError("اكتب بداية المسار القديم أولًا (مثل G:\\Work\\المرفقات).")
+    if not new_p:
+        raise AppError("اكتب المسار الجديد أو اختر المجلد الجديد.")
+    changes: list[tuple] = []
+    with Session() as s:
+        for kind in KINDS:
+            spec = _spec(kind)
+            A = spec["attachment"]
+            for att in s.scalars(select(A).where(A.kind == "link")).all():
+                current_full = astore.display(att)
+                replaced = _match_prefix_replace(current_full, old_p, new_p)
+                if replaced is None:
+                    replaced = _match_prefix_replace(att.file_path, old_p, new_p)
+                if replaced is None:
+                    continue
+                new_store, new_val = "", replaced
+                if to_relative:
+                    rel = astore.to_relative_to_app(replaced)
+                    if rel is not None:
+                        new_store, new_val = astore.STORE_RELATIVE, rel
+                    elif replaced.replace("\\", "/").startswith(("./", "../")):
+                        new_store, new_val = astore.STORE_RELATIVE, replaced.replace("\\", "/")
+                else:
+                    hit = astore.classify_link(replaced)
+                    if hit is not None:
+                        new_store, new_val = hit
+                resolved = astore.display_for("link", new_store, new_val)
+                changes.append((kind, att.id, current_full, new_store, new_val, resolved))
+        from .database import Voyage
+        for v in s.scalars(select(Voyage).where(Voyage.is_deleted.is_(False), Voyage.crew_list_link != "")).all():
+            replaced = _match_prefix_replace(v.crew_list_link, old_p, new_p)
+            if replaced is None:
+                continue
+            new_val = replaced
+            if to_relative:
+                rel = astore.to_relative_to_app(replaced)
+                if rel is not None:
+                    new_val = rel if rel.startswith("../") else "./" + rel
+            resolved = astore.resolve_relative(new_val) if new_val.startswith(("./", "../", ".\\", "..\\")) else new_val
+            changes.append(("voyage", v.id, v.crew_list_link, "", new_val, resolved))
+    exists_after = sum(1 for c in changes if _path_exists(c[5]))
+    backup = None
+    if apply and changes:
+        backup = quick_backup()
+        with Session() as s, s.begin():
+            for kind, row_id, _old, new_store, new_val, _res in changes:
+                if kind == "voyage":
+                    from .database import Voyage
+                    v = s.get(Voyage, row_id)
+                    if v is not None:
+                        v.crew_list_link = new_val
+                else:
+                    att = s.get(_spec(kind)["attachment"], row_id)
+                    if att is not None:
+                        att.store = new_store
+                        att.file_path = new_val
+            _audit(s, "attachments_relink", "maintenance", None,
+                   {"القديم": old_p, "الجديد": new_p, "نسبي": to_relative, "المعدل": len(changes), "موجود": exists_after})
+    return {"applied": apply, "matched": len(changes), "exists_after": exists_after, "missing_after": len(changes) - exists_after,
+            "backup": backup, "sample": [(c[2], c[5], _path_exists(c[5])) for c in changes[:8]]}
+
+
+def export_attachments_health(health: dict | None = None) -> Path:
+    """تصدير تقرير فحص صحة المرفقات إلى Excel منسّق (ملخص + المفقودة + كل المرفقات) للمراجعة السهلة."""
+    require("backup")
+    from . import reports
+    data = health or check_attachments_health()
+    items = data["items"]
+    pd = reports._pd()
+
+    def _rows(src: list[dict]) -> list[dict]:
+        return [{
+            "الوحدة": x["unit"],
+            "الرقم": x["number"],
+            "العنوان": x["title"],
+            "اسم المرفق": x["file_name"],
+            "نوع المسار": x["mode"],
+            "الحالة": "سليم" if x["status"] == "ok" else "رابط ويب" if x["status"] == "url" else "مفقود / مكسور",
+            "المسار المخزّن": x["stored"],
+            "المسار المحسوب": x["resolved"],
+            "ملاحظة": x.get("error", ""),
+        } for x in src]
+
+    broken = [x for x in items if x["status"] == "broken"]
+    rel_cnt = sum(1 for x in items if x["mode"] == "نسبي للبرنامج")
+    abs_cnt = sum(1 for x in items if x["mode"] == "مسار مطلق")
+    summary = pd.DataFrame([
+        {"البيان": "إجمالي المرفقات", "العدد": data["total"]},
+        {"البيان": "السليمة (تفتح بنجاح)", "العدد": data["ok"]},
+        {"البيان": "المفقودة / المكسورة", "العدد": data["broken"]},
+        {"البيان": "روابط الإنترنت", "العدد": data["urls"]},
+        {"البيان": "مسارات نسبية للبرنامج (جاهزة للنقل)", "العدد": rel_cnt},
+        {"البيان": "مسارات مطلقة (تحتاج تحويل قبل النقل)", "العدد": abs_cnt},
+        {"البيان": "وقت الفحص", "العدد": clock.now().strftime("%d/%m/%Y %H:%M")},
+    ])
+    sheets = {"ملخص الفحص": summary}
+    if broken:
+        sheets["المرفقات المفقودة"] = pd.DataFrame(_rows(broken))
+    sheets["كل المرفقات"] = pd.DataFrame(_rows(items)) if items else pd.DataFrame(columns=["الوحدة", "الرقم", "العنوان", "اسم المرفق", "نوع المسار", "الحالة", "المسار المخزّن", "المسار المحسوب", "ملاحظة"])
+    path = reports._unique_path("صيانة_المرفقات")
+    reports._write(path, sheets)
+    reports._audit_export("attachments_health", len(items), path)
+    return path
+
+
+def detect_broken_prefixes(health: dict | None = None) -> list[tuple[str, int]]:
+    """يحلّل المرفقات المفقودة ويقترح بدايات المجلدات القديمة الأكثر تكرارًا (مثل G:\\Work\\المرفقات) لتسهيل النقل بدون كتابة يدوية."""
+    require("backup")
+    from collections import Counter
+    data = health or check_attachments_health()
+    counts: Counter = Counter()
+    for x in data["items"]:
+        if x["status"] != "broken":
+            continue
+        raw = (x["resolved"] or x["stored"] or "").strip()
+        if not raw or links.is_url(raw):
+            continue
+        is_win = (len(raw) >= 2 and raw[1] == ":") or raw.startswith("\\\\")
+        if is_win:
+            import ntpath
+            parent = ntpath.dirname(raw.replace("/", "\\"))
+            if not parent:
+                continue
+            drive, rest = ntpath.splitdrive(parent)
+            parts = [p for p in rest.split("\\") if p]
+            # نضيف المجلد المباشر، وكذلك أول مستويين بعد القرص/الشير لتسهيل اختيار الجذر المشترك
+            cands = {parent}
+            if drive and len(parts) >= 2:
+                cands.add(drive + "\\" + "\\".join(parts[:2]))
+            if drive and len(parts) >= 1:
+                cands.add(drive + "\\" + parts[0])
+            for c in cands:
+                counts[c] += 1
+        else:
+            parent = str(Path(raw).parent)
+            if parent and parent != "/":
+                counts[parent] += 1
+    return sorted(counts.items(), key=lambda kv: (-kv[1], -len(kv[0])))[:15]
+
+
+def _disambiguate_by_tail(raw_old: str, hits: list[Path]) -> Path | None:
+    """عند وجود أكثر من ملف بنفس الاسم، يقارن آخر 3 ثم آخر مجلدين من المسار القديم لحسم الملف الصحيح بيقين 100%."""
+    if len(hits) == 1:
+        return hits[0]
+    old_parts = [p.lower() for p in (raw_old or "").replace("\\", "/").split("/") if p and not p.endswith(":")]
+    for depth in (4, 3, 2):
+        if len(old_parts) < depth:
+            continue
+        tail = old_parts[-depth:]
+        matched = []
+        for h in hits:
+            hp = [p.lower() for p in h.as_posix().split("/") if p]
+            if len(hp) >= depth and hp[-depth:] == tail:
+                matched.append(h)
+        if len(matched) == 1:
+            return matched[0]
+    return None
+
+
+def smart_relink_in_folder(search_folder: str | Path, *, to_relative: bool = True, apply: bool = False) -> dict:
+    """يبحث تلقائيًا عن المرفقات المفقودة داخل مجلد تختاره (وكل مجلداته الفرعية) بالمطابقة الدقيقة لاسم الملف والامتداد،
+    وعند تكرار الاسم يحسم المطابقة بمقارنة المجلدات الأب في المسار القديم. لا يربط إلا المطابقة المؤكدة 100%."""
+    require("backup")
+    root = Path(str(search_folder or "").strip())
+    if not root.is_dir():
+        raise AppError("المجلد المختار غير موجود.")
+    index: dict[str, list[Path]] = {}
+    scanned = 0
+    for dirpath, _dirs, files in os.walk(root):
+        for fn in files:
+            scanned += 1
+            ext = os.path.splitext(fn)[1].lower()
+            if ext not in links.ALLOWED_EXTENSIONS:
+                continue
+            index.setdefault(fn.lower(), []).append(Path(dirpath) / fn)
+
+    health = check_attachments_health()
+    broken = [x for x in health["items"] if x["status"] == "broken"]
+    matched: list[tuple] = []
+    ambiguous = 0
+    not_found = 0
+    for x in broken:
+        raw = (x["resolved"] or x["stored"] or "").strip()
+        base_name = os.path.basename(raw.replace("\\", "/")) or (x["file_name"] or "").strip()
+        if not base_name:
+            not_found += 1
+            continue
+        hits = index.get(base_name.lower(), [])
+        chosen = _disambiguate_by_tail(raw, hits) if hits else None
+        if chosen is not None:
+            found_str = str(chosen.resolve())
+            new_store, new_val = "", found_str
+            if x["kind"] == "voyage":
+                if to_relative:
+                    rel = astore.to_relative_to_app(found_str)
+                    if rel is not None:
+                        new_val = rel if rel.startswith("../") else "./" + rel
+            else:
+                if to_relative:
+                    rel = astore.to_relative_to_app(found_str)
+                    if rel is not None:
+                        new_store, new_val = astore.STORE_RELATIVE, rel
+                if not new_store:
+                    hit = astore.classify_link(found_str)
+                    if hit is not None:
+                        new_store, new_val = hit
+            matched.append((x["kind"], x["att_id"], raw, new_store, new_val, found_str))
+        elif len(hits) > 1:
+            ambiguous += 1
+        else:
+            not_found += 1
+
+    backup = None
+    if apply and matched:
+        backup = quick_backup()
+        with Session() as s, s.begin():
+            for kind, row_id, _old, new_store, new_val, _found in matched:
+                if kind == "voyage":
+                    from .database import Voyage
+                    v = s.get(Voyage, row_id)
+                    if v is not None:
+                        v.crew_list_link = new_val
+                else:
+                    att = s.get(_spec(kind)["attachment"], row_id)
+                    if att is not None:
+                        att.store = new_store
+                        att.file_path = new_val
+            _audit(s, "attachments_smart_relink", "maintenance", None,
+                   {"المجلد": str(root), "المصلح": len(matched), "ملتبس": ambiguous, "غير موجود": not_found})
+    return {
+        "applied": apply, "scanned_files": scanned, "broken_total": len(broken),
+        "matched": len(matched), "ambiguous": ambiguous, "not_found": not_found,
+        "backup": backup, "sample": [(m[2], m[5]) for m in matched[:8]],
+    }
+
+
+def collect_external_attachments(dest_folder: str | Path, *, apply: bool = False) -> dict:
+    """ينسخ المرفقات السليمة الموجودة خارج مجلد البرنامج/المرفقات (مثل Desktop أو Downloads) بأمان دون حذف الأصل
+    إلى مجلد تجميع تختاره داخل مجلد المرفقات، ثم يحوّل روابطها في القاعدة إلى مسار نسبي بجانب البرنامج."""
+    require("backup")
+    dest = Path(str(dest_folder or "").strip())
+    health = check_attachments_health()
+    externals = [x for x in health["items"] if x.get("external") and Path(x["resolved"]).is_file()]
+    if not apply:
+        total_bytes = 0
+        for x in externals:
+            try:
+                total_bytes += Path(x["resolved"]).stat().st_size
+            except OSError:
+                pass
+        return {"applied": False, "matched": len(externals), "total_mb": round(total_bytes / (1024 * 1024), 2),
+                "sample": [(x["number"], x["file_name"], x["resolved"]) for x in externals[:8]]}
+
+    if not externals:
+        return {"applied": True, "matched": 0, "copied": 0, "backup": None}
+    dest.mkdir(parents=True, exist_ok=True)
+    backup = quick_backup()
+    copied = 0
+    with Session() as s, s.begin():
+        for x in externals:
+            src = Path(x["resolved"])
+            if not src.is_file():
+                continue
+            target = dest / src.name
+            idx = 1
+            while target.exists():
+                target = dest / f"{src.stem}_{idx}{src.suffix}"
+                idx += 1
+            shutil.copy2(src, target)
+            copied += 1
+            target_str = str(target.resolve())
+            rel = astore.to_relative_to_app(target_str)
+            if x["kind"] == "voyage":
+                from .database import Voyage
+                v = s.get(Voyage, x["att_id"])
+                if v is not None:
+                    v.crew_list_link = (rel if rel.startswith("../") else "./" + rel) if rel else target_str
+            else:
+                att = s.get(_spec(x["kind"])["attachment"], x["att_id"])
+                if att is not None:
+                    if rel is not None:
+                        att.store, att.file_path = astore.STORE_RELATIVE, rel
+                    else:
+                        att.store, att.file_path = "", target_str
+        _audit(s, "attachments_collect_external", "maintenance", None, {"الوجهة": str(dest), "المنسوخ": copied})
+    return {"applied": True, "matched": len(externals), "copied": copied, "backup": backup}
+
+
+def available_years(kind: str | None = None) -> list[int]:
+    """السنوات الموجودة فعليًا في المكاتبات/الإشارات (مرتبة تنازليًا) لفلتر السنة السريع."""
+    require("view")
+    years: set[int] = {clock.now().year}
+    kinds = [kind] if kind in KINDS else list(KINDS)
+    with Session() as s:
+        for k in kinds:
+            R = _spec(k)["record"]
+            for d in s.scalars(select(R.date).where(R.is_deleted.is_(False), R.date.is_not(None))).all():
+                if d is not None:
+                    years.add(d.year)
+    return sorted(years, reverse=True)
+
+

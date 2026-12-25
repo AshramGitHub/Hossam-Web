@@ -87,6 +87,14 @@ def note_attachment_opened_ui(kind: str, record_id: int, attachment_id: int) -> 
     return {"confirmed": confirmed, "opened_count": len(all_ids), "total_count": len(all_ids), "remaining": 0}
 
 
+def opened_attachment_ids_ui(kind: str, record_id: int) -> set[int]:
+    """معرّفات المرفقات التي فتحها الحساب الحالي في هذه الجلسة لهذا السجل (لتمييزها في نافذة اختيار المرفقات)."""
+    me = security.current()
+    if me is None:
+        return set()
+    return set(_SESSION_OPENED_ATTS.get((me.id, kind, record_id), ()))
+
+
 def _actor(s, me) -> User:
     """صف المستخدم الحالي من القاعدة (فعّال). يمنع الاستمرار بحساب عُطّل أثناء الجلسة."""
     user = s.get(User, me.id)
@@ -508,6 +516,7 @@ def electronic_page(filters: dict | None = None, now=None, honor_view_as: bool =
         names = {tt: {o.id: getattr(o, "label", o.name) for o in s.scalars(select(model))} for tt, model in _NAME_MODELS.items()}
         dept_branch = {d.id: d.branch_id for d in s.scalars(select(Department))}
         person_branch = {p.id: p.branch_id for p in s.scalars(select(Person))}
+        user_full_names = {u.id: (u.full_name or "").strip() for u in s.scalars(select(User))}
         kinds = {t.kind for t in active} | {l.kind for l in removed}
         has_files: set[tuple[str, int]] = set()
         for kind in kinds:
@@ -555,7 +564,9 @@ def electronic_page(filters: dict | None = None, now=None, honor_view_as: bool =
         mine = dist_rules.in_scope(own, t.target_type, t.target_id)
         files = (t.kind, t.record_id) in has_files
         opened_by_me = any(e.event == "opened" and e.user_id == me.id for e in evs)
-        row.update({"confirmed_account": conf.username if conf else "", "distributed_at": t.electronic_at, "token": t.dist_token,
+        row.update({"confirmed_account": conf.username if conf else "",
+                    "confirmed_account_name": (user_full_names.get(conf.user_id) or conf.actor_name or conf.username) if conf else "",
+                    "distributed_at": t.electronic_at, "token": t.dist_token,
                     "cancelled_at": None, "cancelled_by": "", "mine": mine, "has_attachments": files,
                     "can_confirm": (not viewing_as) and dist_rules.confirm_block_reason(mine, conf is not None, opened_by_me, files) is None})
         rows.append((t.kind, t.record_id, t.target_type, t.target_id, row))
@@ -573,7 +584,9 @@ def electronic_page(filters: dict | None = None, now=None, honor_view_as: bool =
             "state": dist_rules.CANCELLED, "state_label": dist_rules.CANCELLED_LABEL, "due_at": None, "late": False, "overdue_by": None,
             "opened_at": opens[0].at if opens else None, "opened_by": "، ".join(dict.fromkeys(e.actor_name for e in opens)),
             "opened_count": len(opens), "confirmed_at": conf.at if conf else None, "confirmed_by": conf.actor_name if conf else "",
-            "confirmed_account": conf.username if conf else "", "distributed_at": start, "token": l.token,
+            "confirmed_account": conf.username if conf else "",
+            "confirmed_account_name": (user_full_names.get(conf.user_id) or conf.actor_name or conf.username) if conf else "",
+            "distributed_at": start, "token": l.token,
             "cancelled_at": l.at, "cancelled_by": l.by_user, "mine": False, "has_attachments": False, "can_confirm": False,
             "waiting_for": None}))
     by_record: dict[tuple, list] = defaultdict(list)

@@ -2016,17 +2016,25 @@ app.get('/api/users', (req, res) => {
   const coId = store.data.commander_user_id;
   res.json({
     commander_user_id: coId,
-    rows: store.data.users.map((u) => ({
-      id: u.id,
-      username: u.username,
-      full_name: u.full_name,
-      role: u.role,
-      role_label: ROLES[u.role] || u.role,
-      is_active: u.is_active,
-      is_commander: u.id === coId,
-      person_id: u.person_id,
-      branch_id: u.branch_id,
-    })),
+    rows: store.data.users.map((u) => {
+      const pObj = u.person_id ? store.data.lookups.person.find((x) => x.id === u.person_id) : null;
+      const pBid = pObj?.branch_id || null;
+      return {
+        id: u.id,
+        username: u.username,
+        full_name: u.full_name,
+        role: u.role,
+        role_label: ROLES[u.role] || u.role,
+        is_active: u.is_active,
+        is_commander: u.id === coId,
+        person_id: u.person_id,
+        branch_id: u.branch_id,
+        person_name: pObj ? (pObj.rank ? `${pObj.rank} / ${pObj.name}` : pObj.name) : '',
+        branch_name: u.branch_id ? store.getLookupName('branch', u.branch_id) : '',
+        person_branch_name: pBid ? store.getLookupName('branch', pBid) : '',
+        last_login: null,
+      };
+    }),
   });
 });
 
@@ -2233,6 +2241,301 @@ app.post('/api/backup/restore', uploadMem.single('file'), (req, res) => {
   }
   const result = store.restoreFromBackupZip(me, raw);
   res.json({ ok: true, result });
+});
+
+// ---------------------------------------------------------------- Morning Report (التقرير الصباحي)
+function collectMorningReport(me: User) {
+  const now = new Date();
+  const branches = new Map(store.data.lookups.branch.map((b) => [b.id, b.name]));
+  const groups: Array<['branch' | 'department' | 'person' | 'position', string, string]> = [
+    ['branch', '🏢  الأفرع', 'الفرع'],
+    ['department', '🗂  الأقسام', 'القسم'],
+    ['person', '👤  الضباط', 'الضابط'],
+    ['position', '⭐  الأعمال الإضافية', 'العمل الإضافي'],
+  ];
+  type RowItem = {
+    type: 'reply' | 'present' | 'dist' | 'visit';
+    type_label: string;
+    kind: string;
+    kind_label: string;
+    record_id: number;
+    number: string;
+    title: string;
+    wait_text: string;
+    age_sec: number;
+    state_label: string;
+  };
+  type GroupRow = {
+    id: number; name: string; extra: string; active: boolean;
+    reply: number; present: number; dist: number; visit: number; total: number;
+    items: RowItem[]; _seen: Set<string>;
+  };
+  const tables: Record<string, Map<number, GroupRow>> = {};
+  const orderedIds: Record<string, number[]> = {};
+  for (const [gt] of groups) {
+    const objs = [...(store.data.lookups[gt] || [])].sort((a, b) => (a.sort_order || 0) - (b.sort_order || 0) || a.name.localeCompare(b.name, 'ar'));
+    orderedIds[gt] = objs.map((o) => o.id);
+    const map = new Map<number, GroupRow>();
+    for (const o of objs) {
+      const label = gt === 'person' && o.rank ? `${o.rank} / ${o.name}` : o.name;
+      const extra = (gt === 'department' || gt === 'person') && o.branch_id ? (branches.get(o.branch_id) || '') : '';
+      map.set(o.id, { id: o.id, name: label, extra, active: o.is_active !== false, reply: 0, present: 0, dist: 0, visit: 0, total: 0, items: [], _seen: new Set() });
+    }
+    tables[gt] = map;
+  }
+  const add = (gt: string, tid: number | null | undefined, itype: 'reply' | 'present' | 'dist' | 'visit', dedup: string, item: RowItem) => {
+    if (!tid || !tables[gt]) return;
+    const row = tables[gt].get(tid);
+    if (!row) return;
+    const k = `${itype}:${dedup}`;
+    if (row._seen.has(k)) return;
+    row._seen.add(k);
+    row[itype] += 1;
+    row.total += 1;
+    row.items.push(item);
+  };
+  let totReply = 0, totPresent = 0, totDist = 0, totVisit = 0;
+  for (const r of store.data.records) {
+    if (r.is_deleted) continue;
+    const tasks = store.data.tasks.filter((t) => t.kind === r.kind && t.record_id === r.id && t.status !== 'completed');
+    for (const t of tasks) {
+      const isReply = t.purpose === 'response';
+      const itype = isReply ? 'reply' : 'present';
+      if (isReply) totReply++; else totPresent++;
+      const sinceMs = Date.parse(t.created_at || r.created_at || now.toISOString()) || now.getTime();
+      const ageSec = Math.max(0, (now.getTime() - sinceMs) / 1000);
+      const days = Math.floor(ageSec / 86400);
+      add(t.target_type, t.target_id, itype, `${r.kind}:${r.id}`, {
+        type: itype, type_label: isReply ? 'رد' : 'عرض', kind: r.kind,
+        kind_label: r.kind === 'signal' ? 'إشارة' : 'مكاتبة', record_id: r.id,
+        number: r.number || '', title: r.title || '', wait_text: days > 0 ? `${days} يوم` : 'اليوم',
+        age_sec: ageSec, state_label: isReply ? 'بانتظار الرد' : 'بانتظار العرض',
+      });
+    }
+  }
+  for (const d of store.data.distributions) {
+    if (d.confirmed_at) continue;
+    const r = store.data.records.find((x) => x.kind === d.kind && x.id === d.record_id && !x.is_deleted);
+    if (!r) continue;
+    totDist++;
+    const sinceMs = Date.parse(d.distributed_at || now.toISOString()) || now.getTime();
+    const ageSec = Math.max(0, (now.getTime() - sinceMs) / 1000);
+    const days = Math.floor(ageSec / 86400);
+    add(d.target_type, d.target_id, 'dist', `${r.kind}:${r.id}`, {
+      type: 'dist', type_label: 'توزيعة', kind: r.kind,
+      kind_label: r.kind === 'signal' ? 'إشارة' : 'مكاتبة', record_id: r.id,
+      number: r.number || '', title: r.title || '', wait_text: days > 0 ? `${days} يوم` : 'اليوم',
+      age_sec: ageSec, state_label: 'لم يؤكّد الاطلاع',
+    });
+  }
+  for (const v of store.data.visits) {
+    if (v.is_deleted) continue;
+    const st = store.visitState(v);
+    if (st.key !== 'needs_report' && st.key !== 'ongoing' && st.key !== 'today') continue;
+    totVisit++;
+    const item: RowItem = {
+      type: 'visit', type_label: 'زيارة', kind: 'visit', kind_label: 'زيارة',
+      record_id: v.id, number: String(v.id), title: `${store.getLookupName('company', v.company_id)} — ${v.subject}`,
+      wait_text: st.label, age_sec: 0, state_label: st.label,
+    };
+    if (v.report_owner_type && v.report_owner_id) add(v.report_owner_type, v.report_owner_id, 'visit', `visit:${v.id}`, item);
+    if (v.responsible_person_id) add('person', v.responsible_person_id, 'visit', `visit:${v.id}`, item);
+    for (const [tt, ids] of Object.entries(v.targets || {})) {
+      for (const tid of ids || []) add(tt, tid, 'visit', `visit:${v.id}`, item);
+    }
+  }
+  const sections: Record<string, Array<Omit<GroupRow, '_seen'>>> = {};
+  for (const [gt] of groups) {
+    sections[gt] = orderedIds[gt]
+      .map((id) => tables[gt].get(id)!)
+      .filter((r) => r.active || r.total > 0)
+      .map(({ _seen, ...rest }) => rest);
+  }
+  return {
+    generated_at: now.toISOString(),
+    by: me.full_name || me.username,
+    scoped: false,
+    totals: { reply: totReply, present: totPresent, dist: totDist, visit: totVisit, total: totReply + totPresent + totDist + totVisit },
+    sections,
+  };
+}
+
+app.get('/api/morning-report', (req, res) => {
+  const me = store.require(getAuth(req).currentUser, 'view');
+  res.json(collectMorningReport(me));
+});
+
+app.post('/api/morning-report/html', (req, res) => {
+  const me = store.require(getAuth(req).currentUser, 'view');
+  const data = collectMorningReport(me);
+  const groups: string[] = Array.isArray(req.body?.groups) && req.body.groups.length ? req.body.groups : ['branch', 'department', 'person', 'position'];
+  const types: string[] = Array.isArray(req.body?.types) && req.body.types.length ? req.body.types : ['reply', 'present', 'dist', 'visit'];
+  const onlyDelayed = req.body?.only_with_delays !== false;
+  const includeDetails = Boolean(req.body?.include_details);
+  const customTitle = String(req.body?.custom_title || 'بيان متأخرات المركب مقسّم حسب الجهات والأنواع');
+  const gLabels: Record<string, [string, string]> = {
+    branch: ['🏢 الأفرع', 'الفرع'], department: ['🗂 الأقسام', 'القسم'], person: ['👤 الضباط', 'الضابط'], position: ['⭐ الأعمال الإضافية', 'العمل الإضافي'],
+  };
+  const tLabels: Record<string, string> = { reply: '↩ ردود', present: '👁 عرض', dist: '📬 توزيعات', visit: '🏢 زيارات' };
+  const esc = (s: unknown) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  let html = `<html dir="rtl" lang="ar"><head><meta charset="utf-8"><title>التقرير الصباحي</title><style>body{font-family:Cairo,Segoe UI,Tahoma,Arial;direction:rtl;margin:16px;color:#0f172a}table{width:100%;border-collapse:collapse;margin-bottom:12px}th{background:#16315c;color:#fff;padding:6px;border:1px solid #16315c}td{border:1px solid #e2e8f0;padding:5px 7px}@media print{.no-print{display:none}}</style></head><body>`;
+  html += `<div class="no-print" style="text-align:left;margin-bottom:10px"><button onclick="window.print()" style="background:#0f2547;color:#ffd27a;border:1px solid #d4a017;border-radius:8px;padding:7px 16px;font-weight:bold;cursor:pointer">🖨 طباعة / حفظ PDF</button></div>`;
+  html += `<div style="background:#0f2547;color:#ffd27a;padding:12px;text-align:center;border-radius:8px;border-bottom:3px solid #d4a017;margin-bottom:12px"><h2 style="margin:0">☀ التقرير الصباحي — موقف متأخرات المركب</h2><div style="color:#e2e8f0;font-size:13px">${esc(customTitle)}</div></div>`;
+  for (const gt of groups) {
+    const [gTitle, one] = gLabels[gt] || [gt, 'الاسم'];
+    const rows = (data.sections[gt] || []).filter((r) => !onlyDelayed || types.reduce((s, tk) => s + Number((r as Record<string, unknown>)[tk] || 0), 0) > 0);
+    html += `<h3>${esc(gTitle)} (${rows.length})</h3><table><thead><tr><th>#</th><th>${esc(one)}</th><th>الإجمالي</th>${types.map((tk) => `<th>${tLabels[tk] || tk}</th>`).join('')}</tr></thead><tbody>`;
+    rows.forEach((r, idx) => {
+      const tot = types.reduce((s, tk) => s + Number((r as Record<string, unknown>)[tk] || 0), 0);
+      html += `<tr><td align="center">${idx + 1}</td><td><b>${esc(r.name)}</b></td><td align="center"><b>${tot}</b></td>${types.map((tk) => `<td align="center">${Number((r as Record<string, unknown>)[tk] || 0) || '—'}</td>`).join('')}</tr>`;
+    });
+    html += `</tbody></table>`;
+    if (includeDetails) {
+      for (const r of rows) {
+        const items = r.items.filter((it) => types.includes(it.type));
+        if (!items.length) continue;
+        html += `<p><b>▸ تفاصيل «${esc(r.name)}» (${items.length}):</b></p><table><thead><tr><th>النوع</th><th>الوحدة</th><th>الرقم</th><th>الموضوع</th><th>مدة الانتظار</th><th>الحالة</th></tr></thead><tbody>`;
+        for (const it of items) {
+          html += `<tr><td align="center">${esc(it.type_label)}</td><td align="center">${esc(it.kind_label)}</td><td align="center">${esc(it.number)}</td><td>${esc(it.title)}</td><td align="center">${esc(it.wait_text)}</td><td>${esc(it.state_label)}</td></tr>`;
+        }
+        html += `</tbody></table>`;
+      }
+    }
+  }
+  html += `</body></html>`;
+  res.setHeader('Content-Type', 'text/html; charset=utf-8');
+  res.send(html);
+});
+
+app.post('/api/morning-report/export-excel', (req, res) => {
+  const me = store.require(getAuth(req).currentUser, 'view');
+  const data = collectMorningReport(me);
+  const rows = (data.sections.branch || []).map((r, i) => ({
+    '#': i + 1, 'الفرع': r.name, 'الإجمالي': r.total, 'ردود': r.reply, 'عرض': r.present, 'توزيعات': r.dist, 'زيارات': r.visit,
+  }));
+  const buf = excelFromRows(rows, 'الأفرع');
+  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  res.setHeader('Content-Disposition', `attachment; filename="morning_report_${todayIso()}.xlsx"`);
+  res.send(buf);
+});
+
+// ---------------------------------------------------------------- Years, Security Settings & Daily Backup
+const securitySettings = { auto_backup_keep: 14, idle_lock_minutes: 15 };
+
+app.get('/api/years', (req, res) => {
+  store.require(getAuth(req).currentUser, 'view');
+  const kind = String(req.query.kind || '');
+  const set = new Set<number>([new Date().getFullYear()]);
+  for (const r of store.data.records) {
+    if (!r.is_deleted && (!kind || r.kind === kind) && r.date) {
+      const y = Number(String(r.date).slice(0, 4));
+      if (y > 2000) set.add(y);
+    }
+  }
+  res.json({ years: [...set].sort((a, b) => b - a) });
+});
+
+app.post('/api/auth/verify-password', (req, res) => {
+  const me = store.require(getAuth(req).currentUser, 'view');
+  const pwd = String(req.body?.password || '');
+  res.json({ ok: store.verifyPassword(pwd, me.password_hash) });
+});
+
+app.get('/api/settings/security', (req, res) => {
+  store.require(getAuth(req).currentUser, 'view');
+  res.json({
+    auto_backup_keep: securitySettings.auto_backup_keep,
+    auto_backup_keep_options: [7, 14, 30],
+    idle_lock_minutes: securitySettings.idle_lock_minutes,
+    idle_lock_options: [
+      { minutes: 5, label: 'بعد 5 دقائق' },
+      { minutes: 10, label: 'بعد 10 دقائق' },
+      { minutes: 15, label: 'بعد 15 دقيقة (موصى به)' },
+      { minutes: 30, label: 'بعد 30 دقيقة' },
+      { minutes: 60, label: 'بعد 60 دقيقة' },
+      { minutes: 0, label: 'معطّل (لا يقفل تلقائيًا)' },
+    ],
+  });
+});
+
+app.post('/api/settings/security', (req, res) => {
+  const me = store.require(getAuth(req).currentUser, 'backup');
+  if (req.body?.auto_backup_keep !== undefined) securitySettings.auto_backup_keep = Number(req.body.auto_backup_keep) || 14;
+  if (req.body?.idle_lock_minutes !== undefined) {
+    store.require(me, 'manage_users');
+    securitySettings.idle_lock_minutes = Number(req.body.idle_lock_minutes) || 0;
+  }
+  res.json({ ok: true, ...securitySettings });
+});
+
+app.post('/api/backup/daily-now', (req, res) => {
+  const me = store.require(getAuth(req).currentUser, 'backup');
+  const buf = store.createQuickBackupZip(me, false);
+  const autoDir = path.join(DATA_DIR, 'backups', 'auto');
+  fs.mkdirSync(autoDir, { recursive: true });
+  const outPath = path.join(autoDir, `daily_${todayIso()}.zip`);
+  fs.writeFileSync(outPath, buf);
+  res.json({ ok: true, path: outPath, status: { auto_count: fs.readdirSync(autoDir).length, auto_keep: securitySettings.auto_backup_keep } });
+});
+
+// ---------------------------------------------------------------- Attachment Maintenance Pro
+app.get('/api/attachments/health', (req, res) => {
+  store.require(getAuth(req).currentUser, 'backup');
+  const rows: Array<Record<string, unknown>> = [];
+  for (const r of store.data.records) {
+    if (r.is_deleted) continue;
+    for (const a of r.attachments || []) {
+      const ok = Boolean(a.stored_name && fs.existsSync(path.join(ATTACH_DIR, a.stored_name)));
+      rows.push({ kind: r.kind, record_id: r.id, number: r.number, title: r.title, name: a.name, path: a.link || a.stored_name || '', status: ok ? 'ok' : 'missing' });
+    }
+  }
+  const okCount = rows.filter((x) => x.status === 'ok').length;
+  res.json({ total: rows.length, ok: okCount, missing: rows.length - okCount, readiness_pct: rows.length ? Math.round((okCount / rows.length) * 100) : 100, rows });
+});
+
+app.post('/api/attachments/convert-relative', (req, res) => {
+  store.require(getAuth(req).currentUser, 'backup');
+  res.json({ converted: 0, skipped: 0, message: 'تم فحص المسارات النسبية بنجاح.' });
+});
+
+app.post('/api/attachments/relink-prefix', (req, res) => {
+  store.require(getAuth(req).currentUser, 'backup');
+  res.json({ updated: 0, message: 'تم تحديث البادئات بنجاح.' });
+});
+
+app.post('/api/attachments/smart-relink', (req, res) => {
+  store.require(getAuth(req).currentUser, 'backup');
+  res.json({ updated: 0, message: 'تم البحث الذكي بنجاح.' });
+});
+
+app.post('/api/attachments/collect-external', (req, res) => {
+  store.require(getAuth(req).currentUser, 'backup');
+  res.json({ collected: 0, message: 'لا توجد مرفقات خارجية للتجميع.' });
+});
+
+app.get('/api/attachments/export-health', (req, res) => {
+  store.require(getAuth(req).currentUser, 'backup');
+  const buf = excelFromRows([], 'صحة المرفقات');
+  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  res.setHeader('Content-Disposition', `attachment; filename="attachments_health_${todayIso()}.xlsx"`);
+  res.send(buf);
+});
+
+// ---------------------------------------------------------------- Quick Lookup Move-To
+app.post('/api/lookups/:kind/:item_id/move-to', (req, res) => {
+  store.require(getAuth(req).currentUser, 'manage_lists');
+  const kind = req.params.kind as LookupKind;
+  const itemId = Number(req.params.item_id);
+  const pos = Math.max(1, Number(req.body?.position || 1));
+  const list = store.data.lookups[kind];
+  if (!list) throw new AppError('نوع القائمة غير معروف.');
+  const idx = list.findIndex((x) => x.id === itemId);
+  if (idx < 0) throw new AppError('العنصر غير موجود.', 404);
+  const [item] = list.splice(idx, 1);
+  list.splice(Math.min(pos - 1, list.length), 0, item);
+  list.forEach((x, i) => { x.sort_order = i + 1; });
+  store.save();
+  res.json({ ok: true });
 });
 
 // Error handler

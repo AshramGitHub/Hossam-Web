@@ -497,6 +497,8 @@ def api_bootstrap():
         "account_info": viewscope.account_info(),
         "view_as": viewscope.view_as_info(),
         "unread_notifications": sv.notification_count(),
+        "idle_lock_minutes": sv.get_idle_lock_minutes(),
+        "auto_backup_keep": sv.get_auto_backup_keep(),
         "roles": security.ROLES,
         "statuses": ["قيد المتابعة", "مغلق", "مؤرشف"],
     }
@@ -641,6 +643,7 @@ def api_dashboard(
     text: str = "",
     date_from: str | None = None,
     date_to: str | None = None,
+    year: int | None = None,
     branch_id: int | None = None,
     origin_entity_id: int | None = None,
     intended_entity_id: int | None = None,
@@ -651,6 +654,7 @@ def api_dashboard(
         text=text or "",
         date_from=_parse_date(date_from),
         date_to=_parse_date(date_to),
+        year=year,
         branch_id=branch_id,
         origin_entity_id=origin_entity_id,
         intended_entity_id=intended_entity_id,
@@ -668,6 +672,7 @@ def api_dashboard(
         seen=seen or "",
         date_from=base_f.date_from,
         date_to=base_f.date_to,
+        year=base_f.year,
         branch_id=base_f.branch_id,
         origin_entity_id=base_f.origin_entity_id,
         intended_entity_id=base_f.intended_entity_id,
@@ -733,7 +738,7 @@ def api_dashboard_export_excel(
 @app.get("/api/notifications")
 def api_notifications(limit: int = Query(100, ge=1, le=500)):
     items = sv.notifications(limit=limit)
-    return _clean({"items": items, "unread": sv.notification_count()})
+    return _clean({"items": items, "unread": sv.notification_count(), "is_commander": sv.is_current_commander()})
 
 
 @app.post("/api/notifications/{audit_id}/read")
@@ -772,6 +777,7 @@ def _build_filters(
     has_links: str | bool | None = None,
     date_from: str | None = None,
     date_to: str | None = None,
+    year: int | None = None,
     scoped: bool = True,
 ) -> reports.Filters:
     eff_intended = intended_entity_id if intended_entity_id is not None else directed_entity_id
@@ -797,6 +803,7 @@ def _build_filters(
         has_links=_parse_bool(has_links),
         date_from=_parse_date(date_from),
         date_to=_parse_date(date_to),
+        year=year,
         scoped=scoped,
     )
 
@@ -837,6 +844,7 @@ def api_list_records(
     has_links: str | None = None,
     date_from: str | None = None,
     date_to: str | None = None,
+    year: int | None = None,
     sort: str = "date_desc",
     limit: int = Query(100, ge=1, le=500),
     offset: int = Query(0, ge=0),
@@ -864,6 +872,7 @@ def api_list_records(
         has_links=has_links,
         date_from=date_from,
         date_to=date_to,
+        year=year,
         scoped=True,
     )
     res = reports.search_records(f, kind=kind, sort=sort, limit=limit, offset=offset)
@@ -1736,23 +1745,28 @@ def api_set_person_positions(person_id: int, payload: dict[str, Any]):
 def api_list_users():
     users = sv.list_users()
     co_id = sv.commander_user_id()
-    return {
-        "commander_user_id": co_id,
-        "rows": [
-            {
-                "id": u.id,
-                "username": u.username,
-                "full_name": u.full_name or "",
-                "role": u.role,
-                "role_label": security.ROLES.get(u.role, u.role),
-                "is_active": bool(u.is_active),
-                "is_commander": bool(u.id == co_id),
-                "person_id": u.person_id,
-                "branch_id": u.branch_id,
-            }
-            for u in users
-        ],
-    }
+    person_objs = {p.id: p for p in sv.lookup_list("person", active_only=False, pool="all")}
+    branches = {b.id: b.name for b in sv.lookup_list("branch", active_only=False)}
+    rows = []
+    for u in users:
+        p_obj = person_objs.get(u.person_id) if u.person_id else None
+        p_bid = getattr(p_obj, "branch_id", None) if p_obj is not None else None
+        rows.append({
+            "id": u.id,
+            "username": u.username,
+            "full_name": u.full_name or "",
+            "role": u.role,
+            "role_label": security.ROLES.get(u.role, u.role),
+            "is_active": bool(u.is_active),
+            "is_commander": bool(u.id == co_id),
+            "person_id": u.person_id,
+            "branch_id": u.branch_id,
+            "person_name": p_obj.label if p_obj is not None else "",
+            "branch_name": branches.get(u.branch_id, "") if u.branch_id else "",
+            "person_branch_name": branches.get(p_bid, "") if p_bid else "",
+            "last_login": _iso(getattr(u, "last_login", None)),
+        })
+    return {"commander_user_id": co_id, "rows": rows}
 
 
 @app.post("/api/users")
@@ -1956,3 +1970,119 @@ async def api_restore_backup(request: Request, file: UploadFile = File(...), pas
     if not fresh:
         sv.log_security_event("backup_restore", "system", None, {"encrypted": encrypted, "ip": _client_ip(request)})
     return _clean({"ok": True, "result": res, "encrypted": encrypted})
+
+
+# ---------------------------------------------------------------- Morning Report (التقرير الصباحي)
+@app.get("/api/morning-report")
+def api_morning_report(scoped: bool = False):
+    from app import morning_report as mr
+    return _clean(mr.collect(scoped=scoped))
+
+
+@app.post("/api/morning-report/html")
+def api_morning_report_html(payload: dict[str, Any]):
+    from app import morning_report as mr
+    data = mr.collect(scoped=bool(payload.get("scoped", False)))
+    sel = payload.get("selected_only")
+    selected_only = (str(sel[0]), int(sel[1])) if isinstance(sel, list) and len(sel) == 2 else None
+    html = mr.build_html(
+        data,
+        only_with_delays=bool(payload.get("only_with_delays", True)),
+        groups=payload.get("groups") or None,
+        types=payload.get("types") or None,
+        show_kpis=bool(payload.get("show_kpis", True)),
+        include_details=bool(payload.get("include_details", False)),
+        selected_only=selected_only,
+        custom_title=str(payload.get("custom_title") or ""),
+        show_signature=bool(payload.get("show_signature", True)),
+        for_browser=True,
+    )
+    html = _printable_html(html, str(payload.get("title") or "التقرير الصباحي — بيان متأخرات المركب"))
+    return HTMLResponse(content=html)
+
+
+@app.post("/api/morning-report/export-excel")
+def api_morning_report_excel(payload: dict[str, Any]):
+    from app import morning_report as mr
+    data = mr.collect(scoped=bool(payload.get("scoped", False)))
+    path = mr.export_excel(data, only_with_delays=bool(payload.get("only_with_delays", True)))
+    return FileResponse(path=str(path), filename=path.name, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
+# ---------------------------------------------------------------- Years, Security Settings & Daily Backup
+@app.get("/api/years")
+def api_available_years(kind: str | None = None):
+    return {"years": sv.available_years(kind or None)}
+
+
+@app.post("/api/auth/verify-password")
+def api_verify_password(payload: dict[str, Any]):
+    ok = sv.verify_current_password(str(payload.get("password") or ""))
+    return {"ok": ok}
+
+
+@app.get("/api/settings/security")
+def api_get_security_settings():
+    security.require("view")
+    return {
+        "auto_backup_keep": sv.get_auto_backup_keep(),
+        "auto_backup_keep_options": list(sv.AUTO_BACKUP_KEEP_OPTIONS),
+        "idle_lock_minutes": sv.get_idle_lock_minutes(),
+        "idle_lock_options": [{"minutes": m, "label": lbl} for m, lbl in sv.IDLE_LOCK_OPTIONS],
+    }
+
+
+@app.post("/api/settings/security")
+def api_set_security_settings(payload: dict[str, Any]):
+    if "auto_backup_keep" in payload and payload["auto_backup_keep"] is not None:
+        sv.set_auto_backup_keep(int(payload["auto_backup_keep"]))
+    if "idle_lock_minutes" in payload and payload["idle_lock_minutes"] is not None:
+        sv.set_idle_lock_minutes(int(payload["idle_lock_minutes"]))
+    return api_get_security_settings()
+
+
+@app.post("/api/backup/daily-now")
+def api_daily_backup_now(request: Request):
+    security.require("backup")
+    path = sv.auto_backup(force=True)
+    sv.log_security_event("backup_daily_manual", "system", None, {"path": str(path) if path else "", "ip": _client_ip(request)})
+    return _clean({"ok": True, "path": str(path) if path else "", "status": sv.backup_status()})
+
+
+# ---------------------------------------------------------------- Attachment Maintenance Pro
+@app.get("/api/attachments/health")
+def api_attachments_health():
+    return _clean(sv.check_attachments_health())
+
+
+@app.post("/api/attachments/convert-relative")
+def api_attachments_convert_relative():
+    return _clean(sv.convert_attachments_to_relative())
+
+
+@app.post("/api/attachments/relink-prefix")
+def api_attachments_relink_prefix(payload: dict[str, Any]):
+    return _clean(sv.relink_attachments_prefix(str(payload.get("old_prefix") or ""), str(payload.get("new_prefix") or "")))
+
+
+@app.post("/api/attachments/smart-relink")
+def api_attachments_smart_relink(payload: dict[str, Any]):
+    return _clean(sv.smart_relink_in_folder(str(payload.get("folder") or "")))
+
+
+@app.post("/api/attachments/collect-external")
+def api_attachments_collect_external():
+    return _clean(sv.collect_external_attachments())
+
+
+@app.get("/api/attachments/export-health")
+def api_attachments_export_health():
+    path = sv.export_attachments_health()
+    return FileResponse(path=str(path), filename=path.name, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+
+# ---------------------------------------------------------------- Quick Lookup Move-To
+@app.post("/api/lookups/{kind}/{item_id}/move-to")
+def api_lookup_move_to(kind: str, item_id: int, payload: dict[str, Any]):
+    sv.lookup_move_to(kind, item_id, int(payload.get("position") or 1))
+    return {"ok": True}

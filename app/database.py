@@ -149,6 +149,18 @@ def _setup_connection(dbapi_connection) -> None:
 Session = sessionmaker(engine, expire_on_commit=False)
 
 
+def db_signature() -> tuple:
+    """بصمة خفيفة جدًا لملف قاعدة البيانات لمعرفة هل تغيّرت البيانات."""
+    sig = []
+    for p in (DB_PATH, DB_PATH.with_name(DB_PATH.name + "-wal")):
+        try:
+            st = p.stat()
+            sig.append((st.st_mtime_ns, st.st_size))
+        except OSError:
+            sig.append((0, 0))
+    return tuple(sig)
+
+
 class Base(DeclarativeBase):
     pass
 

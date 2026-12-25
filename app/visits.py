@@ -94,7 +94,7 @@ def _check_owner(s, otype, oid, wanted: list, responsible_id, existing: bool = F
 
 def save_visit(data: dict, visit_id: int | None = None, targets: dict | None = None) -> int:
     """إضافة/تعديل زيارة. targets = {"branch": [..], "department": [..], "person": [..]} أو زيارة عامة (is_general)."""
-    require("edit" if visit_id else "create")
+    require("visits_manage")
     subject = " ".join((data.get("subject") or "").split())
     if not subject:
         raise AppError("اكتب موضوع الزيارة أو وصفها.")
@@ -142,7 +142,7 @@ def save_visit(data: dict, visit_id: int | None = None, targets: dict | None = N
 
 def delete_visit(visit_id: int) -> None:
     """حذف ناعم: تختفي الزيارة من العرض الطبيعي ولا يتأثر أي سجل مرتبط بها (روابطها تبقى محفوظة)."""
-    me = require("delete")
+    me = require("visits_manage")
     with Session() as s, s.begin():
         v = s.get(Visit, visit_id)
         if v is None or v.is_deleted:
@@ -156,7 +156,7 @@ def delete_visit(visit_id: int) -> None:
 # ---------------------------------------------------------------- الربط بالمكاتبات والإشارات
 def link_record(visit_id: int, kind: str, record_id: int, role: str = ROLE_RELATED) -> int:
     """يربط مكاتبة/إشارة بزيارة. تقرير النجاح لا يكون إلا صادرًا. التكرار بنفس الدور مرفوض."""
-    me = require("edit")
+    me = require("visits_manage")
     if role not in ROLES:
         raise AppError("نوع الربط غير صحيح.")
     R = _spec(kind)["record"]
@@ -182,7 +182,7 @@ def link_record(visit_id: int, kind: str, record_id: int, role: str = ROLE_RELAT
 
 def unlink_record(visit_id: int, kind: str, record_id: int, role: str = ROLE_RELATED) -> None:
     """يفك الربط فقط (لا يحذف السجل نفسه). فك ربط تقرير النجاح يُرجع الزيارة المنتهية إلى «تحتاج تقريرًا»."""
-    require("edit")
+    require("visits_manage")
     with Session() as s, s.begin():
         link = s.scalars(select(VisitRecord).where(VisitRecord.visit_id == visit_id, VisitRecord.kind == kind,
                                                    VisitRecord.record_id == record_id, VisitRecord.role == role)).first()

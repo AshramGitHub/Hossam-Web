@@ -189,7 +189,7 @@ def build_html(data: dict, word: bool = False) -> str:
 def _check_exportable(data: dict) -> None:
     from . import security
     from .security import AppError
-    security.require("export")
+    security.require("voyages_manage")
     if not any(s["rows"] for s in data["sections"]):
         raise AppError("لا توجد بيانات مسجلة لتصديرها بهذا الاختيار.")
 

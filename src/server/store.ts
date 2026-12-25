@@ -55,6 +55,8 @@ export const PERMISSIONS: Record<string, string[]> = {
   complete_workflow: ['admin'],
   complete_response: ['admin', 'editor'],
   distribution_receive: ['admin', 'editor', 'viewer'],
+  visits_manage: ['admin', 'editor', 'viewer'],
+  voyages_manage: ['admin', 'editor', 'viewer'],
   self_service: ['admin', 'editor', 'viewer'],
 };
 

@@ -10,12 +10,13 @@ from datetime import date
 from . import textutil
 
 UPCOMING = "upcoming"          # نفس مفتاح حالة «قادمة» في voyages.py
-PERSON_SORTS = {"voyages": "عدد الطلعات", "hours": "إجمالي ساعات الإبحار", "miles": "إجمالي المسافة البحرية", "name": "الاسم"}
+PERSON_SORTS = {"branch": "ترتيب الفروع", "voyages": "عدد الطلعات", "hours": "إجمالي ساعات الإبحار", "miles": "إجمالي المسافة البحرية", "name": "الاسم"}
 
 
 def aggregate_persons(voyages: list[dict], links, persons, branches: dict[int, str], d_from: date | None = None,
                       d_to: date | None = None, sort_by: str = "voyages", branch_id: int | None = None, text: str = "",
-                      include_zero: bool = False, include_upcoming: bool = False) -> list[dict]:
+                      include_zero: bool = False, include_upcoming: bool = False,
+                      branch_rank: dict | None = None) -> list[dict]:
     """voyages: قواميس الطلعات (id, name, category, start_at, end_at, sea_hours, nautical_miles, state{key,label}).
     links: أزواج (voyage_id, person_id). persons: كائنات بها id, name, rank, specialty, branch_id, is_active."""
     persons = {p.id: p for p in persons}
@@ -66,7 +67,12 @@ def aggregate_persons(voyages: list[dict], links, persons, branches: dict[int, s
     def name_key(e):
         return textutil.nat_key(e["name"])
 
-    if sort_by == "voyages":
+    def brank(e):
+        return (branch_rank or {}).get(e["branch_id"], (1, 1, 0, ""))
+
+    if sort_by == "branch":
+        out.sort(key=lambda e: (brank(e), name_key(e)))
+    elif sort_by == "voyages":
         out.sort(key=lambda e: (-e["count"], e["hours_known"] == 0, -e["hours"], name_key(e)))
     elif sort_by == "hours":
         out.sort(key=lambda e: (e["hours_known"] == 0, -e["hours"], -e["count"], name_key(e)))

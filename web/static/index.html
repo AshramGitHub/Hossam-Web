@@ -5,6 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>نظام إدارة المكاتبات والإشارات — محلي</title>
   <link rel="icon" type="image/png" href="/resources/app_icon.png" />
+  <link rel="manifest" href="/static/manifest.json" />
+  <meta name="theme-color" content="#0f2547" />
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
@@ -114,6 +116,9 @@
             <div id="account-strip" class="account-strip"></div>
           </div>
           <div class="topbar-actions">
+            <button id="btn-refresh-top" class="btn btn-secondary btn-sm" title="تحديث بيانات الصفحة الحالية والإشعارات (F5)">🔄 تحديث</button>
+            <button id="btn-theme-toggle" class="btn btn-ghost btn-sm" title="تبديل الوضع الليلي / النهاري">🌙</button>
+            <button id="btn-lock-top" class="btn btn-ghost btn-sm" title="قفل الشاشة فورًا لحماية البيانات (Ctrl+L)">🔒</button>
             <button id="btn-font-settings" class="btn btn-ghost btn-sm" title="حجم ونوع الخط">🔤 الخط</button>
             <button id="btn-notifications" class="btn btn-secondary btn-sm" title="الإشعارات">
               🔔 الإشعارات <span id="notif-badge" class="badge badge-danger hidden">0</span>
@@ -138,6 +143,23 @@
       <div id="account-warnings" class="warning-banner hidden"></div>
 
       <main id="view-container" class="content" tabindex="-1"></main>
+    </div>
+  </div>
+
+  <!-- شاشة القفل التلقائي / اليدوي لحماية البيانات -->
+  <div id="lock-screen-overlay" class="lock-overlay hidden" role="dialog" aria-modal="true" aria-label="قفل الشاشة">
+    <div class="lock-card">
+      <div class="lock-hdr">
+        <div class="lock-title">🔒 تم قفل الشاشة لحماية البيانات</div>
+        <div id="lock-reason" class="lock-sub">سجم القدير • بسبب عدم النشاط</div>
+      </div>
+      <form id="lock-form" class="lock-body">
+        <div id="lock-user-label" class="lock-user"></div>
+        <input id="lock-password" type="password" required placeholder="أدخل كلمة المرور لفتح الشاشة..." autocomplete="current-password" />
+        <div id="lock-error" class="alert alert-danger hidden"></div>
+        <button type="submit" class="btn btn-primary btn-lg" style="width:100%">🔓 فتح الشاشة</button>
+        <button type="button" id="btn-lock-switch" class="btn btn-secondary" style="width:100%">تبديل المستخدم / تسجيل الخروج</button>
+      </form>
     </div>
   </div>
 

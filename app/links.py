@@ -50,9 +50,10 @@ def validate_link(raw: str) -> str:
     if link.lower().startswith("file://"):
         raise AppError("روابط file:// غير مسموح بها لأسباب أمنية؛ استخدم المسار المباشر للملف.")
     is_posix_ok = os.name != "nt" and bool(_POSIX.match(link))
-    if not (_URL.match(link) or _UNC.match(link) or _DRIVE.match(link) or is_posix_ok):
+    is_rel_ok = link.startswith(("./", "../", ".\\", "..\\")) and not any(ch in link for ch in '"<>|')
+    if not (_URL.match(link) or _UNC.match(link) or _DRIVE.match(link) or is_posix_ok or is_rel_ok):
         raise AppError("الرابط غير صحيح. أمثلة مقبولة:\n"
-                       "\\\\server\\share\\ملف.pdf\nZ:\\المكاتبات\\ملف.pdf\nhttps://server/ملف.pdf")
+                       "\\\\server\\share\\ملف.pdf\nZ:\\المكاتبات\\ملف.pdf\n..\\المرفقات\\ملف.pdf\nhttps://server/ملف.pdf")
     if not _URL.match(link):
         _check_extension(link, require_ext=False)
     return link

@@ -73,7 +73,7 @@ def _dt(value, label: str) -> datetime:
 
 def save_voyage(data: dict, voyage_id: int | None = None) -> int:
     """إضافة/تعديل طلعة. الحقول غير الموجودة في data (كشف الطاقم، تقرير النجاح) لا تُمس عند التعديل."""
-    require("edit" if voyage_id else "create")
+    require("voyages_manage")
     name = " ".join((data.get("name") or "").split())
     if not name:
         raise AppError("اكتب اسم الطلعة.")
@@ -122,7 +122,7 @@ def save_voyage(data: dict, voyage_id: int | None = None) -> int:
 def set_sea_data(voyage_id: int, hours, miles) -> None:
     """يسجّل/يعدّل ساعات الإبحار والأميال الفعلية فقط (بعد انتهاء الطلعة عادةً) دون المساس ببقية بيانات الطلعة.
     الفراغ = لم تُدخَل (NULL)، والصفر مُدخَل. الحالة تُعاد حسابها تلقائيًا."""
-    require("edit")
+    require("voyages_manage")
     h, m = _number(hours, "ساعات الإبحار"), _number(miles, "الأميال البحرية")
     with Session() as s, s.begin():
         v = _live_voyage(s, voyage_id)
@@ -143,7 +143,7 @@ def _show(value) -> str:
 
 def delete_voyage(voyage_id: int) -> None:
     """حذف ناعم للمدير فقط. لا يمس أي مكاتبة أو إشارة أو تقرير نجاح أو ملف كشف طاقم."""
-    me = require("delete")
+    me = require("voyages_manage")
     with Session() as s, s.begin():
         v = s.get(Voyage, voyage_id)
         if v is None or v.is_deleted:
@@ -308,7 +308,7 @@ def _live_voyage(s, voyage_id: int) -> Voyage:
 
 def link_record(voyage_id: int, kind: str, record_id: int) -> int:
     """يربط مكاتبة أو إشارة (واردة/صادرة) بطلعة. علاقة كثير ← كثير، والتكرار مرفوض. لا علاقة لها بربط الزيارات."""
-    me = require("edit")
+    me = require("voyages_manage")
     R = _spec(kind)["record"]
     with Session() as s, s.begin():
         _live_voyage(s, voyage_id)
@@ -327,7 +327,7 @@ def link_record(voyage_id: int, kind: str, record_id: int) -> int:
 
 def unlink_record(voyage_id: int, kind: str, record_id: int) -> None:
     """يفك الربط فقط؛ المكاتبة أو الإشارة نفسها لا تُحذف ولا تتغير."""
-    require("edit")
+    require("voyages_manage")
     _spec(kind)
     with Session() as s, s.begin():
         link = s.scalars(select(VoyageRecord).where(VoyageRecord.voyage_id == voyage_id, VoyageRecord.kind == kind,
@@ -342,7 +342,7 @@ def unlink_record(voyage_id: int, kind: str, record_id: int) -> None:
 
 def set_success_report(voyage_id: int, record_id: int) -> None:
     """يعيّن مكاتبة **صادرة** موجودة تقريرًا لنجاح الطلعة (تعيين صريح؛ لا يكفي أنها مرتبطة بها). يستبدل أي تقرير سابق."""
-    require("edit")
+    require("voyages_manage")
     with Session() as s, s.begin():
         v = _live_voyage(s, voyage_id)
         rec = s.get(Correspondence, record_id)
@@ -360,7 +360,7 @@ def set_success_report(voyage_id: int, record_id: int) -> None:
 
 def clear_success_report(voyage_id: int) -> None:
     """يزيل تعيين تقرير النجاح فقط (المكاتبة نفسها لا تُحذف)."""
-    require("edit")
+    require("voyages_manage")
     with Session() as s, s.begin():
         v = _live_voyage(s, voyage_id)
         if not v.success_report_id:
@@ -417,7 +417,7 @@ def voyage_choices() -> list[dict]:
 # ---------------------------------------------------------------- كشف الطاقم (ملف خارجي: يُخزَّن رابطه فقط)
 def set_crew_list(voyage_id: int, raw_link: str) -> None:
     """يضيف أو يستبدل رابط/مسار كشف الطاقم (Word/PDF خارجي). لا يُنسخ الملف ولا يُنقل ولا يُعدَّل أبدًا."""
-    require("edit")
+    require("voyages_manage")
     link = links.validate_link(raw_link)
     with Session() as s, s.begin():
         v = _live_voyage(s, voyage_id)
@@ -431,7 +431,7 @@ def set_crew_list(voyage_id: int, raw_link: str) -> None:
 
 def clear_crew_list(voyage_id: int) -> None:
     """يزيل رابط كشف الطاقم فقط (الملف الخارجي لا يُمس)."""
-    require("edit")
+    require("voyages_manage")
     with Session() as s, s.begin():
         v = _live_voyage(s, voyage_id)
         old = (v.crew_list_link or "").strip()
@@ -606,8 +606,11 @@ def person_statistics(period: str = "all", custom_from: date | None = None, cust
             rows = [r for r in rows if r["id"] in voyage_ids]
         links = [(m.voyage_id, m.person_id) for m in s.scalars(select(VoyageMember)).all()]
         persons = list(s.scalars(select(Person)).all())
-        branches = {b.id: b.name for b in s.scalars(select(Branch)).all()}
-    out = aggregate_persons(rows, links, persons, branches, d_from, d_to, sort_by, branch_id, text, include_zero, include_upcoming)
+        all_b = list(s.scalars(select(Branch)).all())
+        branches = {b.id: b.name for b in all_b}
+        branch_rank = {b.id: (0, 1 if not b.sort_order else 0, b.sort_order or 0, b.name or "") for b in all_b}
+    out = aggregate_persons(rows, links, persons, branches, d_from, d_to, sort_by, branch_id, text, include_zero, include_upcoming,
+                            branch_rank=branch_rank)
     return {"persons": out, "range": (d_from, d_to), "sort": sort_by, "count_persons": len(out)}
 
 
@@ -616,7 +619,7 @@ def export_person_statistics(period: str = "all", custom_from: date | None = Non
                              include_zero: bool = False, include_upcoming: bool = False, now: datetime | None = None, scoped: bool = False,
                              voyage_ids: set | None = None):
     """تقرير Excel بإحصائيات الأفراد: ورقة ملخص (إجمالي الطلعات والساعات والمسافة لكل فرد) وورقة تفاصيل طلعات كل فرد."""
-    require("export")
+    require("voyages_manage")
     st = person_statistics(period, custom_from, custom_to, sort_by, branch_id, text, include_zero, include_upcoming, now, scoped, voyage_ids)
     from . import reports                                           # استيراد متأخر
     pd = reports.pd
@@ -702,7 +705,7 @@ def _check_voyage_pool(person) -> None:
 
 def add_member(voyage_id: int, person_id: int) -> int:
     """يضيف فردًا إلى كشف مشاركي الطلعة. المكرر مرفوض، والفرد المعطّل لا يُضاف."""
-    me = require("edit")
+    me = require("voyages_manage")
     with Session() as s, s.begin():
         _live_voyage(s, voyage_id)
         p = s.get(Person, person_id)
@@ -722,7 +725,7 @@ def add_member(voyage_id: int, person_id: int) -> int:
 
 def remove_member(voyage_id: int, person_id: int) -> None:
     """يزيل الفرد من كشف الطلعة فقط؛ الشخص نفسه وبقية طلعاته لا تتغير."""
-    require("edit")
+    require("voyages_manage")
     with Session() as s, s.begin():
         _live_voyage(s, voyage_id)
         m = s.scalars(select(VoyageMember).where(VoyageMember.voyage_id == voyage_id, VoyageMember.person_id == person_id)).first()
@@ -736,7 +739,7 @@ def remove_member(voyage_id: int, person_id: int) -> None:
 def set_members(voyage_id: int, person_ids) -> dict:
     """تعديل كشف المشاركين دفعة واحدة: يضيف الجدد ويزيل غير المحددين (التكرار في القائمة يُتجاهل).
     من أُضيف سابقًا ثم عُطّل يبقى إن لم يُزَل صراحةً، ولا يُضاف معطّل جديد."""
-    me = require("edit")
+    me = require("voyages_manage")
     ids = list(dict.fromkeys(int(i) for i in (person_ids or [])))
     with Session() as s, s.begin():
         _live_voyage(s, voyage_id)
@@ -769,10 +772,10 @@ def _guard_voyage_delete(session, _ctx, _instances) -> None:
     حتى لو استُدعي كود آخر بدون المرور بـ delete_voyage."""
     for obj in session.deleted:
         if isinstance(obj, Voyage):
-            require("delete")
+            require("voyages_manage")
     for obj in session.dirty:
         if isinstance(obj, Voyage) and obj.is_deleted and inspect(obj).attrs.is_deleted.history.has_changes():
-            require("delete")
+            require("voyages_manage")
 
 
 # ---------------------------------------------------------------- تنبيهات الطلعات (بنفس آلية تنبيهات الزيارات: باسم «النظام» مرة لكل طلعة ونوع)

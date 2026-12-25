@@ -7,13 +7,22 @@ from dataclasses import dataclass, field, replace
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
 
-import pandas as pd
+def __getattr__(name: str):
+    if name == "pd":
+        import pandas as _pd
+        globals()["pd"] = _pd
+        return _pd
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def _pd():
+    return __getattr__("pd")
 from sqlalchemy import case, exists, func, or_, select
 from sqlalchemy.orm import selectinload
 
 from . import attachment_store as astore, clock, textutil, workflow
 from .database import (EXPORT_DIR, KINDS, Branch, Department, Entity, Person, Presentation, RecordEntity, RecordLink,
-                       RecordTarget, Session, Position)
+                       RecordOpen, RecordTarget, Session, Position)
 from .security import AppError, require
 from .workflow import COMPLETED, MISSING, NOT_REQUIRED, OVERDUE, Eval
 
@@ -38,6 +47,7 @@ class Filters:
     position_id: int | None = None                  # العمل الإضافي (توزيعة أو عرض أو رد)
     date_from: date | None = None
     date_to: date | None = None
+    year: int | None = None                     # فلتر سريع بالسنة (مثلاً 2026)
     received_from: date | None = None
     received_to: date | None = None
     response_required: bool | None = None
@@ -55,6 +65,7 @@ class Filters:
     favorites_only: bool = False    # المهمة للغاية فقط (المفضلة المرئية للحساب الحالي، favorites)
     view_as: bool = False           # داخلي: مركز المتابعة يطبّق «عرض حساب شخص» (viewscope) بدل نطاق المدير نفسه؛ ليس فلترًا يختاره المستخدم
     scoped: bool = False            # نطاق العرض الموحّد (viewscope): True = قصر النتائج على ما يخص الحساب لو اختار «ما يخص حسابي فقط»؛ ليس فلترًا يختاره المستخدم
+    followup_only: bool = False     # داخلي: قصر استعلام SQL في مركز المتابعة على السجلات التي تحتاج رد/عرض أو لها مهام فقط (تسريع كبير)
 
 
 @dataclass
@@ -161,9 +172,9 @@ def _apply_sql(query, R, A, fk: str, kind: str, f: Filters):
         query = query.where(R.id.in_(select(RecordEntity.record_id).where(
             RecordEntity.kind == kind, RecordEntity.role == "recipient", RecordEntity.entity_id == f.recipient_entity_id)))
     if f.seen == "unseen":
-        query = query.where(R.seen_by_co.is_(False))
+        query = query.where(~_seen_predicate(R, kind))
     elif f.seen == "seen":
-        query = query.where(R.seen_by_co.is_(True))
+        query = query.where(_seen_predicate(R, kind))
     if f.intended_entity_id:                                     # الجهة الوارد إليها: جهات متعددة عبر جدول الربط (+ الحقلان القديمان)
         query = query.where(R.type == "وارد", or_(
             R.id.in_(select(RecordEntity.record_id).where(
@@ -178,6 +189,8 @@ def _apply_sql(query, R, A, fk: str, kind: str, f: Filters):
         query = query.where(R.date >= f.date_from)
     if f.date_to:
         query = query.where(R.date <= f.date_to)
+    if f.year:
+        query = query.where(R.date >= date(f.year, 1, 1), R.date <= date(f.year, 12, 31))
     if f.received_from:
         query = query.where(R.received_at >= _day_start(f.received_from))
     if f.received_to:
@@ -208,6 +221,9 @@ def _apply_sql(query, R, A, fk: str, kind: str, f: Filters):
                                Presentation.target_type == ttype, Presentation.target_id == tid)))
     if targets:
         query = query.where(or_(*targets))
+    if f.followup_only:
+        has_task = exists().where(Presentation.kind == kind, Presentation.record_id == R.id)
+        query = query.where(or_(R.response_required.is_(True), R.presentation_required.is_(True), has_task))
     return query
 
 
@@ -228,6 +244,11 @@ def _split_sort(sort: str) -> tuple[str, bool]:
 
 
 def _sql_order(R, A, fk: str, kind: str, key: str, desc: bool):
+    if key == "date":
+        return (R.date.desc(), R.created_at.desc(), R.id.desc()) if desc else (R.date.asc(), R.created_at.asc(), R.id.asc())
+    if key == "received":
+        return ((R.received_at.desc(), R.received_time.desc(), R.created_at.desc(), R.id.desc()) if desc
+                else (R.received_at.asc(), R.received_time.asc(), R.created_at.asc(), R.id.asc()))
     importance = case((R.importance == "عاجلة", 0), (R.importance == "مهمة", 1), else_=2)
     expr = {"id": R.id, "type": R.type, "number": func.ar_nat(R.number), "date": R.date,
             "received": R.received_at, "seen": R.seen_by_co, "title": func.ar_norm(R.title),
@@ -250,9 +271,9 @@ def _py_sort_key(r, wf: WF, key: str):
     if key == "number":
         return textutil.nat_key(r.number)
     if key == "date":
-        return r.date
+        return (r.date or date.min, r.created_at or datetime.min)
     if key == "received":
-        return r.received_at or datetime.min
+        return (r.received_at or datetime.min, r.received_time or time.min, r.created_at or datetime.min)
     if key == "seen":
         return bool(r.seen_by_co)
     if key == "title":
@@ -477,15 +498,36 @@ def search_records(f: Filters, kind: str = "correspondence", sort: str = "date_d
                             sum(1 for r in matched if r.id in approx))
 
 
+def _use_co_seen() -> bool:
+    """هل يعتمد شريط الجديد/Seen على اطلاع القائد (seen_by_co)؟
+    - نعم لحساب القائد دائمًا، ونعم عند فتح نطاق «عرض جميع البيانات».
+    - لا (اطلاع شخصي لكل حساب عبر RecordOpen) في نطاق «ما يخص حسابي فقط» لبقية الحسابات."""
+    from . import security as sec, services as sv, viewscope
+    me = sec.current()
+    if me is None or sv.is_current_commander():
+        return True
+    return viewscope.get_mode() == viewscope.ALL
+
+
+def _seen_predicate(R, kind: str):
+    """شرط «تم الاطلاع» في شريط الجديد / Seen / الكل."""
+    if _use_co_seen():
+        return R.seen_by_co.is_(True)
+    from . import security as sec
+    me = sec.current()
+    return exists(select(RecordOpen.id).where(
+        RecordOpen.kind == kind, RecordOpen.record_id == R.id, RecordOpen.username == me.username))
+
+
 def seen_counts(f: Filters, kind: str) -> dict:
-    """أعداد «الجديد / شاهدها القائد / الكل» بنفس الفلاتر الحالية (بدون فلتر الاطلاع نفسه) لشريط الاطلاع."""
+    """أعداد «الجديد / Seen (أو Seen by CO للقائد) / الكل» بنفس الفلاتر الحالية (بدون فلتر الاطلاع نفسه) لشريط الاطلاع."""
     require("view")
     spec = _spec(kind)
     R, A, fk = spec["record"], spec["attachment"], spec["fk"]
     base = _apply_sql(select(R.id).where(R.is_deleted.is_(False)), R, A, fk, kind, replace(f, seen="", text=""))
     with Session() as s:
         total = s.scalar(select(func.count()).select_from(base.subquery())) or 0
-        unseen = s.scalar(select(func.count()).select_from(base.where(R.seen_by_co.is_(False)).subquery())) or 0
+        unseen = s.scalar(select(func.count()).select_from(base.where(~_seen_predicate(R, kind)).subquery())) or 0
     return {"unseen": unseen, "seen": total - unseen, "all": total}
 
 
@@ -674,6 +716,7 @@ def _done_rows(entries: list, f: Filters) -> list[dict]:
 
 def pending_actions(f: Filters, category: str = "") -> list[dict]:
     require("view")
+    f = replace(f, followup_only=True)
     rows = _pending_rows(_entries(f), f)
     return [x for x in rows if _category_match(x, category)] if category else rows
 
@@ -682,7 +725,7 @@ def follow_up(f: Filters, honor_view_as: bool = False) -> tuple[list[dict], list
     """مركز المتابعة بتبويباته: (البنود المفتوحة، المهام المنجزة) من مرور واحد على السجلات.
     honor_view_as=True (شاشة مركز المتابعة فقط): لو اختار المدير «عرض حساب شخص» فالقصر بنطاق ذلك الحساب في الاستعلام وفي التصفية معًا."""
     require("view")
-    f = replace(f, view_as=honor_view_as)
+    f = replace(f, view_as=honor_view_as, followup_only=True)
     entries = _entries(f)
     pending, done = _pending_rows(entries, f), _done_rows(entries, f)
     from . import viewscope
@@ -709,7 +752,7 @@ def _write(path: Path, sheets: dict[str, pd.DataFrame], hyperlinks: dict | None 
     """ملف Excel من اليمين لليسار، برأس مميز وأعمدة مناسبة، والتاريخ نصًا ثابتًا (لا يتأثر بإعدادات الجهاز)."""
     from openpyxl.styles import Alignment, Font, PatternFill
     from openpyxl.utils import get_column_letter
-    with pd.ExcelWriter(path, engine="openpyxl") as writer:
+    with _pd().ExcelWriter(path, engine="openpyxl") as writer:
         for name, df in sheets.items():
             safe_df = df.copy()
             for col in safe_df.columns:
@@ -863,7 +906,7 @@ def export_rows(rows: list, kind: str, wf: dict | None = None, filters: Filters 
                               "تاريخ الإسناد": _fmt_dt(t["assigned_at"]), "تاريخ الإنجاز": _fmt_dt(t["completed_at"]),
                               "اعتمده": t["completed_by"]})
     unseen = sum(1 for r in rows if not r.seen_by_co)
-    summary = pd.DataFrame([
+    summary = _pd().DataFrame([
         {"البند": "الوحدة", "القيمة": spec["many"]}, {"البند": "تاريخ التصدير", "القيمة": clock.now().strftime("%d/%m/%Y %H:%M")},
         {"البند": "المستخدم", "القيمة": me.username}, {"البند": "الفلاتر المطبّقة", "القيمة": _describe_filters(filters or Filters())},
         {"البند": "عدد السجلات", "القيمة": len(rows)}, {"البند": "الجديد (لم يشاهده القائد)", "القيمة": unseen},
@@ -871,10 +914,10 @@ def export_rows(rows: list, kind: str, wf: dict | None = None, filters: Filters 
         {"البند": "واردات تحتاج رد", "القيمة": sum(1 for r in rows if r.type == "وارد" and r.response_required)},
         {"البند": "تم الرد عليها", "القيمة": sum(1 for r in rows if r.type == "وارد" and r.response_required and wf[r.id].response.state == COMPLETED)},
         {"البند": "عدد المرفقات", "القيمة": len(atts)}])
-    sheets = {"ملخص": summary, spec["many"]: pd.DataFrame(main)}
+    sheets = {"ملخص": summary, spec["many"]: _pd().DataFrame(main)}
     for name, data in (("المرفقات", atts), ("المراسلات المرتبطة", pairs), ("التوزيعة", dist), ("مهام العرض والرد", tasks)):
         if data:
-            sheets[name] = pd.DataFrame(data)
+            sheets[name] = _pd().DataFrame(data)
     path = _unique_path("correspondence_export" if kind == "correspondence" else "signals_export")
     _write(path, sheets, hyperlinks={"المرفقات": ["الرابط / المسار"]})
     _audit_export(kind, len(rows), path)
@@ -885,7 +928,7 @@ def export_audit(rows: list, labels: dict, formatter) -> Path:
     """تصدير سجل الأحداث (المعروض بعد الفلاتر) إلى Excel."""
     require("view_audit")
     require("export")
-    df = pd.DataFrame([{"الوقت": a.timestamp.strftime("%d/%m/%Y %H:%M:%S"), "المستخدم": a.username or "—",
+    df = _pd().DataFrame([{"الوقت": a.timestamp.strftime("%d/%m/%Y %H:%M:%S"), "المستخدم": a.username or "—",
                         "الحدث": labels.get(a.action, a.action), "النوع": a.entity, "رقم السجل": a.entity_id or "",
                         "التفاصيل": formatter(a.details)} for a in rows])
     path = _unique_path("event_log")
@@ -898,7 +941,7 @@ def export_items(items: list[dict], title: str = "تقرير") -> Path:
     """تصدير قائمة (مركز المتابعة أو تفاصيل مؤشر في اللوحة)."""
     require("export")
     names = {"correspondence": "مكاتبة", "signal": "إشارة"}
-    df = pd.DataFrame([{"الوحدة": names[i["kind"]], "النوع": i["type"], "الرقم": i["number"], "التاريخ": _fmt_dt(i["date"]),
+    df = _pd().DataFrame([{"الوحدة": names[i["kind"]], "النوع": i["type"], "الرقم": i["number"], "التاريخ": _fmt_dt(i["date"]),
                         "العنوان": i["title"], "الجهة": i["party"], "القسم": i["department"], "البند": i["category"],
                         "المعروض عليه": i["target"], "الحالة": i["state_label"], "منذ": _fmt_dt(i["since"]),
                         "مدة الانتظار": i["overdue"]} for i in items])
@@ -912,7 +955,7 @@ def export_done_items(items: list[dict]) -> Path:
     """تصدير «مهام أنجزت» من مركز المتابعة."""
     require("export")
     names = {"correspondence": "مكاتبة", "signal": "إشارة"}
-    df = pd.DataFrame([{"الوحدة": names[i["kind"]], "النوع": i["type"], "الرقم": i["number"], "التاريخ": _fmt_dt(i["date"]),
+    df = _pd().DataFrame([{"الوحدة": names[i["kind"]], "النوع": i["type"], "الرقم": i["number"], "التاريخ": _fmt_dt(i["date"]),
                         "العنوان": i["title"], "الجهة": i["party"], "البند": i["category"], "المسؤول": i["target"],
                         "كيفية الإنجاز": i.get("how", ""), "تاريخ الإنجاز": _fmt_dt(i.get("completed_at")),
                         "بواسطة": i.get("completed_by", "")} for i in items])
@@ -927,6 +970,6 @@ def export_dashboard(dash: dict) -> Path:
     summary = [{"المجموعة": "سجلات" if v["group"] == "records" else "مهام عرض", "المؤشر": v["label"], "العدد": len(v["items"])}
                for v in dash["indicators"].values()]
     path = _unique_path("dashboard")
-    _write(path, {"ملخص اللوحة": pd.DataFrame(summary)})
+    _write(path, {"ملخص اللوحة": _pd().DataFrame(summary)})
     _audit_export("dashboard", len(summary), path)
     return path
