@@ -1926,12 +1926,21 @@
                 presHtml = `<span class="badge badge-warning">مطلوب عرض</span>`;
               }
 
-              // الأفرع
-              const branchNames = (wf.targets || [])
-                .filter((t) => t.type === "branch" || t.target_type === "branch")
-                .map((t) => t.name || t.target_name || brName(t.id || t.target_id))
-                .filter(Boolean);
+              // الأفرع والأقسام (wf.targets هو dict: {branch: [...], department: [...], ...})
+              const rawTargets = wf.targets;
+              let branchNames = [];
+              let deptNames = [];
+              if (Array.isArray(rawTargets)) {
+                branchNames = rawTargets
+                  .filter((t) => t.type === "branch" || t.target_type === "branch")
+                  .map((t) => t.name || t.target_name || brName(t.id || t.target_id))
+                  .filter(Boolean);
+              } else if (rawTargets && typeof rawTargets === "object") {
+                if (Array.isArray(rawTargets.branch)) branchNames = rawTargets.branch.filter(Boolean);
+                if (Array.isArray(rawTargets.department)) deptNames = rawTargets.department.filter(Boolean);
+              }
               const branchesTxt = branchNames.length ? branchNames.join("، ") : "—";
+              const deptTxt = deptNames.length ? deptNames.join("، ") : (r.department || (r.department_id ? depName(r.department_id) : "—"));
 
               // اطلع القائد
               const seenHtml = r.seen_by_co
@@ -1956,7 +1965,7 @@
                 responsible: `<span style="font-size:12px">${esc(responsibleTxt)}</span>`,
                 present: presHtml,
                 branches: `<span style="font-size:12px">${esc(branchesTxt)}</span>`,
-                department: esc(r.department || (r.department_id ? depName(r.department_id) : "—")),
+                department: `<span style="font-size:12px">${esc(deptTxt)}</span>`,
                 attachments: r.attachments.length ? `<span class="badge badge-info">📎 ${r.attachments.length}</span>` : `<span class="muted">—</span>`,
                 links: linksTxt !== "—" ? `<span class="badge badge-neutral" style="white-space:normal">${esc(linksTxt)}</span>` : `<span class="muted">—</span>`,
                 fav: `<button class="btn btn-ghost btn-sm fav-btn" data-id="${r.id}" title="تمييز كمهمة">${r.favorites.length ? "⭐" : "☆"}</button>`,
