@@ -31,7 +31,7 @@ if errorlevel 1 goto :dirty
 git diff --cached --quiet
 if errorlevel 1 goto :dirty
 
-git pull --ff-only origin main
+git merge --ff-only FETCH_HEAD
 if errorlevel 1 (
   echo.
   echo [WARN] Automatic update failed because local and remote branches diverged.
