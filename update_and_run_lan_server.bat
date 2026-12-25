@@ -60,6 +60,26 @@ if not exist ".venv\Scripts\python.exe" (
     if not errorlevel 1 set "PYCMD=python"
   )
   if not defined PYCMD (
+    for /d %%D in ("%LOCALAPPDATA%\Programs\Python\Python3*") do (
+      if exist "%%D\python.exe" set "PYCMD=%%D\python.exe"
+    )
+  )
+  if not defined PYCMD (
+    for /d %%D in ("%LOCALAPPDATA%\Python\pythoncore-3.*") do (
+      if exist "%%D\python.exe" set "PYCMD=%%D\python.exe"
+    )
+  )
+  if not defined PYCMD (
+    for /d %%D in ("C:\Program Files\Python3*" "C:\Python3*") do (
+      if exist "%%D\python.exe" set "PYCMD=%%D\python.exe"
+    )
+  )
+  if not defined PYCMD (
+    for /d %%D in ("%LOCALAPPDATA%\Microsoft\WindowsApps\PythonSoftwareFoundation.Python.3.*") do (
+      if exist "%%D\python.exe" set "PYCMD=%%D\python.exe"
+    )
+  )
+  if not defined PYCMD (
     echo [ERROR] Python was not found. Please install Python 3.11 or newer.
     pause
     exit /b 1
