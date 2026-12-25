@@ -11,7 +11,7 @@ from .security import AppError
 
 log = logging.getLogger(__name__)
 
-LATEST = 29
+LATEST = 30
 
 # رقم النسخة -> أوامر الترحيل (كلها IF NOT EXISTS حتى لا تضر لو تكررت)
 # سجل أحداث التوزيع الإلكتروني للإضافة فقط: يمنع تعديل أي حدث بعد تسجيله (لا تزوير لمن أكد أو متى). يُنشأ هنا وعند إنشاء الجدول لأول مرة.
@@ -441,6 +441,10 @@ STEPS: dict[int, list[str]] = {
         "CREATE INDEX IF NOT EXISTS ix_signals_recipient_entity_id ON signals (recipient_entity_id)",
         "CREATE INDEX IF NOT EXISTS ix_correspondence_list ON correspondence (is_deleted, type, date)",
         "CREATE INDEX IF NOT EXISTS ix_signals_list ON signals (is_deleted, type, date)",
+    ],
+    30: [
+        # الترتيب اليدوي للجهات (مثل الأفرع والأعمال الإضافية؛ 0 = أبجدي حتى يحدّد المدير الترتيب).
+        "ALTER TABLE entities ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0",
     ],
 }
 

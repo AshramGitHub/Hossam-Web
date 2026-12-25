@@ -138,19 +138,31 @@ def _on_checkin(_dbapi_connection, _record):
         _net_lock.release()
 
 
+_journal_initialized = False
+
+
 def _setup_connection(dbapi_connection) -> None:
+    global _journal_initialized
     cur = dbapi_connection.cursor()
     cur.execute("PRAGMA busy_timeout = 30000")          # الانتظار عند انشغال القاعدة بدل خطأ «database is locked»
-    if STORAGE_IS_NETWORK:                               # مسار شبكة: وضع آمن قدر الإمكان (غير موصى به لعدة مستخدمين)
-        cur.execute("PRAGMA journal_mode = DELETE"); cur.execute("PRAGMA synchronous = FULL")
+    cur.execute("PRAGMA cache_size = -32000")           # كاش 32 ميجابايت في الذاكرة لتسريع الاستعلامات
+    cur.execute("PRAGMA temp_store = MEMORY")           # الجداول المؤقتة والفرز في الذاكرة بدل القرص/الشبكة
+    if STORAGE_IS_NETWORK:                               # مسار شبكة: ضبط journal_mode مرة واحدة فقط (محفوظ في ترويسة القاعدة) لتجنب ضرب الشبكة في كل اتصال
+        if not _journal_initialized:
+            cur.execute("PRAGMA journal_mode = DELETE")
+            _journal_initialized = True
+        cur.execute("PRAGMA synchronous = FULL")
     else:                                                # قرص محلي: WAL يسمح بقراءة وكتابة متزامنة من عدة نوافذ/جلسات
-        cur.execute("PRAGMA journal_mode = WAL"); cur.execute("PRAGMA synchronous = NORMAL")
+        if not _journal_initialized:
+            cur.execute("PRAGMA journal_mode = WAL")
+            _journal_initialized = True
+        cur.execute("PRAGMA synchronous = NORMAL")
+        cur.execute("PRAGMA wal_autocheckpoint = 1000")
     cur.close()
-Session = sessionmaker(engine, expire_on_commit=False)
 
 
 def db_signature() -> tuple:
-    """بصمة خفيفة جدًا لملف قاعدة البيانات لمعرفة هل تغيّرت البيانات."""
+    """بصمة خفيفة جدًا لملف قاعدة البيانات (بدون فتح اتصال ولا قفل شبكة) لمعرفة هل تغيّرت البيانات من مستخدم آخر."""
     sig = []
     for p in (DB_PATH, DB_PATH.with_name(DB_PATH.name + "-wal")):
         try:
@@ -159,6 +171,9 @@ def db_signature() -> tuple:
         except OSError:
             sig.append((0, 0))
     return tuple(sig)
+
+
+Session = sessionmaker(engine, expire_on_commit=False)
 
 
 class Base(DeclarativeBase):
@@ -273,12 +288,13 @@ class AuditLog(Base):
 
 
 class Entity(Base):
-    """الجهات (مرسلة / موجهة إليها / مستلمة / مرسل إليها)."""
+    """الجهات (مرسلة / موجهة إليها / مستلمة / مرسل إليها). sort_order: الترتيب اليدوي (0 للكل = أبجدي)."""
     __tablename__ = "entities"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
     name: Mapped[str] = mapped_column(String(200), unique=True, index=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)   # تعطيل بدل الحذف
+    sort_order: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=clock.now)
 
 
