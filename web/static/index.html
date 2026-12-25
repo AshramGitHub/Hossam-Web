@@ -76,8 +76,8 @@
         <button class="nav-item active" data-view="dashboard">🏠 لوحة المعلومات</button>
         <button class="nav-item" data-view="followup">✅ مركز المتابعة</button>
         <button class="nav-item" data-view="distribution">📬 التوزيعات الإلكترونية</button>
-        <button class="nav-item" data-view="correspondence">📨 المكاتبات والبحث</button>
-        <button class="nav-item" data-view="signal">📡 الإشارات والبحث</button>
+        <button class="nav-item" data-view="correspondence">📨 المكاتبات والبحث <span id="side-corr-badge" class="side-dot-badge hidden"></span></button>
+        <button class="nav-item" data-view="signal">📡 الإشارات والبحث <span id="side-sig-badge" class="side-dot-badge hidden"></span></button>
         <button class="nav-item" data-view="visits">🏢 الزيارات</button>
         <button class="nav-item" data-view="voyages">⚓ طلعات الإبحار</button>
         <button class="nav-item" data-view="notifications">🔔 الإشعارات <span id="side-notif-badge" class="badge badge-danger hidden">0</span></button>
@@ -130,8 +130,8 @@
             <button id="btn-scope-mine" class="scope-seg" title="عرض ما يخص حسابي فقط">👤 ما يخص حسابي فقط</button>
             <button id="btn-scope-all" class="scope-seg" title="عرض جميع البيانات">🌐 عرض جميع البيانات</button>
             <div id="view-as-wrap" class="view-as-inline hidden">
-              <label for="view-as-select" class="sr-only">عرض حساب شخص</label>
-              <select id="view-as-select" class="scope-select" title="عرض حساب شخص (للمدير في المتابعة والتوزيعات)"></select>
+              <button type="button" id="btn-scope-view-as" class="scope-seg" title="عرض حساب شخص (للمدير في المتابعة والتوزيعات)">👤 عرض حساب شخص</button>
+              <select id="view-as-select" class="scope-select hidden" aria-hidden="true"></select>
             </div>
           </div>
         </div>

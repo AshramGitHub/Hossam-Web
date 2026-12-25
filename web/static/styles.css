@@ -1670,6 +1670,245 @@ thead th .col-resizer.resizing {
   background: rgba(217, 164, 65, 0.55);
 }
 
+/* 13. شارة العدد الجديد في القائمة الجانبية (مطابقة للديسكتوب) */
+.nav-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.side-dot-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #cbd5e1;
+  margin-right: auto;
+}
+.side-dot-badge::before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #f43f5e;
+  display: inline-block;
+}
+
+/* 14. شاشة المكاتبات والإشارات (بطاقة البحث + فلاتر متقدمة 3 بطاقات + شريط الأوامر + القائمة السياقية) */
+.rec-search-card {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 12px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.04);
+}
+.rec-search-input {
+  width: 100%;
+  font-family: inherit;
+  font-size: 13px;
+  padding: 8px 12px;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+  background: #ffffff;
+  color: #0f172a;
+}
+.rec-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: flex-end;
+}
+.rec-filter-row .field {
+  flex: 1;
+  min-width: 130px;
+}
+.rec-adv-3col {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(220px, 1fr));
+  gap: 10px;
+  margin-top: 6px;
+}
+@media (max-width: 980px) {
+  .rec-adv-3col { grid-template-columns: 1fr; }
+}
+.rec-adv-box {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-right: 4px solid var(--adv-c, #14284b);
+  border-radius: 10px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.rec-adv-box-title {
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--adv-c, #14284b);
+  margin-bottom: 2px;
+}
+.rec-action-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  margin: 2px 0;
+}
+tr.rec-selected {
+  background: #dbeafe !important;
+}
+tr.rec-selected td {
+  color: #0f172a;
+}
+
+/* القائمة السياقية (كليك يمين) مطابقة للديسكتوب */
+.ctx-menu {
+  position: fixed;
+  z-index: 9998;
+  min-width: 195px;
+  background: #ffffff;
+  border: 1px solid #cbd5e1;
+  border-radius: 11px;
+  padding: 6px;
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.22);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.ctx-menu-item {
+  width: 100%;
+  text-align: right;
+  background: transparent;
+  border: 0;
+  border-radius: 7px;
+  padding: 7px 12px;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  color: #0f172a;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.ctx-menu-item:hover {
+  background: #eff6ff;
+  color: #14284b;
+}
+.ctx-menu-item.danger { color: #dc2626; }
+.ctx-menu-item.danger:hover { background: #fef2f2; }
+.ctx-menu-sep {
+  height: 1px;
+  background: #e2e8f0;
+  margin: 4px 6px;
+}
+
+/* 15. التوزيعات الإلكترونية (3 بطاقات إحصاء عريضة + بطاقات السطر الواحد) */
+.dist-stats-3 {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 12px;
+  margin-bottom: 12px;
+}
+@media (max-width: 780px) { .dist-stats-3 { grid-template-columns: 1fr; } }
+.dist-stat-big {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-bottom: 4px solid var(--ds-c, #1d4ed8);
+  border-radius: 12px;
+  padding: 14px 16px;
+  text-align: center;
+  cursor: pointer;
+  font-family: inherit;
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
+}
+.dist-stat-big:hover { transform: translateY(-2px); box-shadow: 0 6px 16px rgba(15, 23, 42, 0.08); }
+.dist-stat-big .ds-num { font-size: 22px; font-weight: 900; color: var(--ds-c, #1d4ed8); }
+.dist-stat-big .ds-lbl { font-size: 13.5px; font-weight: 800; color: var(--ds-c, #1d4ed8); margin-top: 2px; }
+.dist-stat-big.active {
+  background: var(--ds-c, #1d4ed8);
+  border-color: var(--ds-c, #1d4ed8);
+}
+.dist-stat-big.active .ds-num,
+.dist-stat-big.active .ds-lbl { color: #ffffff; }
+
+.dist-row-card {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-right: 5px solid var(--dr-c, #15803d);
+  border-radius: 11px;
+  margin-bottom: 8px;
+  overflow: hidden;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+}
+.dist-row-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 9px 14px;
+}
+.dist-row-main {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  flex: 1;
+  min-width: 220px;
+}
+.dist-row-body {
+  border-top: 1px solid #eef2f7;
+  background: #f8fafc;
+  padding: 10px 14px;
+}
+
+/* 16. بطاقات الزيارات وبطاقات طلعات الإبحار (مطابقة للديسكتوب) */
+.visit-desk-card, .voy-desk-card {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-right: 5px solid var(--vc-c, #1d4ed8);
+  border-radius: 12px;
+  padding: 12px 15px;
+  margin-bottom: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.04);
+}
+.visit-inner-box {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 9px;
+  padding: 8px 12px;
+  font-size: 12.5px;
+}
+.voy-subgrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(200px, 1fr));
+  gap: 8px;
+}
+@media (max-width: 960px) { .voy-subgrid { grid-template-columns: 1fr; } }
+.voy-subcard {
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  padding: 9px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12.5px;
+}
+.voy-subcard-title {
+  font-weight: 800;
+  color: #14284b;
+  font-size: 13px;
+}
+
 /* الوضع الليلي الاختياري (Dark Mode) */
 html.dark-theme {
   --bg: #0b1220;

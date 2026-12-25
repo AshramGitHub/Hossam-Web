@@ -326,8 +326,9 @@
     $("#top-user-role").textContent = u.role_label;
     if ($("#side-user-name")) $("#side-user-name").textContent = u.full_name || u.username;
     if ($("#side-user-role")) $("#side-user-role").textContent = u.role_label;
-    $("#btn-scope-mine").classList.toggle("active", state.boot.view_mode === "mine");
-    $("#btn-scope-all").classList.toggle("active", state.boot.view_mode === "all");
+    $("#btn-scope-mine").classList.toggle("active", state.boot.view_mode === "mine" && !state.boot.view_as);
+    $("#btn-scope-all").classList.toggle("active", state.boot.view_mode === "all" && !state.boot.view_as);
+    $("#btn-scope-view-as")?.classList.toggle("active", Boolean(state.boot.view_as));
     updateNotifBadge();
 
     // AccountStrip: مطابق لشريط الحساب في الديسكتوب
@@ -593,6 +594,75 @@
     await api("/api/scope/mode", { method: "POST", body: { mode: "all" } });
     await bootstrap();
   });
+
+  async function openViewAsModal() {
+    try {
+      const res = await api("/api/scope/accounts");
+      const accounts = res.accounts || [];
+      let selectedId = state.boot?.view_as?.id || null;
+      openModal("عرض حساب شخص", `
+        <div class="form-stack">
+          <div class="muted" style="font-size:12px">اختر حساباً لمعاينة بياناته ومتأخراته (للعرض فقط — لا يغيّر حسابك ولا ينفّذ أي إجراء نيابةً عنه). اضغط مرتين على أي صف للاختيار.</div>
+          <input type="search" id="va-search-inp" class="rec-search-input" placeholder="🔍 ابحث باسم الشخص أو الحساب أو الفرع أو العمل الإضافي..." />
+          <div class="table-wrap" style="max-height:360px;overflow:auto">
+            <table>
+              <thead><tr><th>الحساب</th><th>الشخص</th><th>الفرع</th><th>العمل الإضافي</th></tr></thead>
+              <tbody id="va-tbody"></tbody>
+            </table>
+          </div>
+          <div class="actions-row" style="justify-content:space-between;align-items:center">
+            <span id="va-count-lbl" class="muted" style="font-size:12px"></span>
+            <div class="actions-row">
+              ${state.boot?.view_as ? `<button type="button" id="btn-va-clear" class="btn btn-secondary btn-sm">إنهاء المعاينة</button>` : ""}
+              <button type="button" id="btn-va-cancel" class="btn btn-secondary btn-sm">إلغاء</button>
+              <button type="button" id="btn-va-apply" class="btn btn-success btn-sm">عرض متأخرات هذا الحساب</button>
+            </div>
+          </div>
+        </div>
+      `);
+      const tbody = $("#va-tbody", modal);
+      const countLbl = $("#va-count-lbl", modal);
+      const applySelection = async (uid) => {
+        await api("/api/scope/view-as", { method: "POST", body: { user_id: uid } });
+        closeModal();
+        toast(uid ? "تم تفعيل وضع عرض حساب الشخص (للمتابعة والتوزيعات)." : "تم إلغاء وضع عرض حساب الشخص.", "success");
+        await bootstrap();
+      };
+      const draw = (q = "") => {
+        const needle = q.trim().toLowerCase();
+        const filtered = accounts.filter((a) => {
+          const hay = `${a.username || ""} ${a.full_name || ""} ${a.person || ""} ${a.branch || ""} ${(a.positions || []).join(" ")}`.toLowerCase();
+          return !needle || hay.includes(needle);
+        });
+        countLbl.textContent = `${filtered.length} من ${accounts.length} حساب`;
+        tbody.innerHTML = filtered.length ? filtered.map((a) => `
+          <tr class="va-row ${selectedId === a.id ? "rec-selected" : ""}" data-id="${a.id}" style="cursor:pointer">
+            <td><strong>${esc(a.username || a.full_name || "")}</strong></td>
+            <td>${esc(a.person || "غير مرتبط")}</td>
+            <td>${esc(a.branch || "غير مرتبط")}</td>
+            <td>${esc((a.positions || []).length ? a.positions.join("، ") : "—")}</td>
+          </tr>
+        `).join("") : `<tr><td colspan="4" class="empty-cell">لا توجد حسابات مطابقة.</td></tr>`;
+        $$(".va-row", tbody).forEach((tr) => {
+          tr.addEventListener("click", () => {
+            selectedId = Number(tr.dataset.id);
+            $$(".va-row", tbody).forEach((r) => r.classList.toggle("rec-selected", Number(r.dataset.id) === selectedId));
+          });
+          tr.addEventListener("dblclick", () => applySelection(Number(tr.dataset.id)));
+        });
+      };
+      draw();
+      $("#va-search-inp", modal).addEventListener("input", (e) => draw(e.target.value));
+      $("#btn-va-cancel", modal).addEventListener("click", closeModal);
+      $("#btn-va-clear", modal)?.addEventListener("click", () => applySelection(null));
+      $("#btn-va-apply", modal).addEventListener("click", () => {
+        if (!selectedId) { toast("اختر حساباً من الجدول أولاً.", "error"); return; }
+        applySelection(selectedId);
+      });
+    } catch (ex) { toast(ex.message, "error"); }
+  }
+
+  $("#btn-scope-view-as")?.addEventListener("click", openViewAsModal);
 
   $("#view-as-select").addEventListener("change", async (e) => {
     const val = e.target.value ? Number(e.target.value) : null;
@@ -1553,6 +1623,7 @@
 
   const REC_COLUMNS = [
     { key: "id", label: "#", locked: false, defaultHidden: true },
+    { key: "fav", label: "⭐", locked: false },
     { key: "type", label: "النوع", locked: false },
     { key: "number", label: "الرقم", locked: true },
     { key: "date", label: "التاريخ", locked: false },
@@ -1569,7 +1640,6 @@
     { key: "department", label: "الأقسام", locked: false },
     { key: "attachments", label: "المرفقات", locked: false },
     { key: "links", label: "المراسلات المرتبطة", locked: false },
-    { key: "fav", label: "⭐", locked: false },
     { key: "actions", label: "إجراءات", locked: true },
   ];
 
@@ -1718,145 +1788,175 @@
     if (f.has_attachments) chips.push({ key: "has_attachments", label: f.has_attachments === "true" ? "بها مرفقات" : "بدون مرفقات" });
     if (f.has_links) chips.push({ key: "has_links", label: f.has_links === "true" ? "مرتبطة" : "غير مرتبطة" });
 
+    const oneLbl = kind === "signal" ? "إشارة" : "مكاتبة";
+    if (!f.seen) {
+      const unseenCnt = (data.rows || []).filter((r) => !r.seen).length;
+      const badgeEl = $(kind === "signal" ? "#side-sig-badge" : "#side-corr-badge");
+      if (badgeEl) {
+        badgeEl.textContent = unseenCnt > 0 ? String(unseenCnt) : "";
+        badgeEl.classList.toggle("hidden", unseenCnt <= 0);
+      }
+    }
     root.innerHTML = `
-      <div class="page-header">
-        <h2>${label} <span class="badge badge-neutral">${data.total}</span></h2>
-        <div class="actions-row" style="flex-wrap:wrap">
-          <div class="seen-bar" role="group" aria-label="تصفية الاطلاع">
-            <button type="button" class="seen-seg ${!f.seen ? "active" : ""}" data-seen="">الكل</button>
-            <button type="button" class="seen-seg ${f.seen === "unseen" ? "active" : ""}" data-seen="unseen">جديد (لم يُشاهد)</button>
-            <button type="button" class="seen-seg ${f.seen === "seen" ? "active" : ""}" data-seen="seen">👁 شاهدها القائد</button>
-          </div>
-          ${can("create") ? `<button id="btn-add-rec" class="btn btn-primary">+ إضافة ${kind === "signal" ? "إشارة" : "مكاتبة"}</button>` : ""}
-          <button id="btn-rec-cols" class="btn btn-ghost btn-sm" title="تخصيص وترتيب أعمدة الجدول">⚙️ الأعمدة</button>
-          ${can("export") ? `<a class="btn btn-secondary" href="${authedUrl(`/api/records/${kind}/export-excel?${params.toString()}`)}">📊 تصدير Excel</a>` : ""}
+      <div class="page-header" style="margin-bottom:4px">
+        <div style="display:flex;align-items:baseline;gap:12px;flex-wrap:wrap">
+          <h2 style="margin:0">${label} والبحث</h2>
+          <span class="muted" style="font-size:12px">ضغطتان لفتح المرفق • كليك يمين لخيارات السجل • اسحب حافة العمود لتغيير عرضه</span>
+        </div>
+        <div class="muted" style="font-size:12.5px;font-weight:700">معروض ${data.rows.length} من ${data.total}</div>
+      </div>
+
+      <div style="display:flex;justify-content:flex-start;margin-bottom:6px">
+        <div class="seen-bar" role="group" aria-label="تصفية الاطلاع">
+          <button type="button" class="seen-seg ${f.seen === "unseen" ? "active" : ""}" data-seen="unseen">🆕 الجديد</button>
+          <button type="button" class="seen-seg ${f.seen === "seen" ? "active" : ""}" data-seen="seen">✔ Seen by CO</button>
+          <button type="button" class="seen-seg ${!f.seen ? "active" : ""}" data-seen="">📚 الكل (${data.total})</button>
         </div>
       </div>
 
-      <form id="rec-filter-form">
-        <div class="filter-bar">
-          <input type="search" name="text" value="${esc(f.text)}" placeholder="بحث بالرقم أو العنوان أو الجهة..." />
-          <select name="year" id="rec-year-select" title="تصفية بالسنة">
-            <option value="">كل السنوات</option>
-            ${years.map((y) => `<option value="${esc(y)}" ${String(f.year) === String(y) ? "selected" : ""}>📅 ${esc(y)}</option>`).join("")}
-          </select>
-          <select name="ctype">
-            <option value="">كل الأنواع</option>
-            <option value="وارد" ${f.ctype === "وارد" ? "selected" : ""}>وارد</option>
-            <option value="صادر" ${f.ctype === "صادر" ? "selected" : ""}>صادر</option>
-          </select>
-          <select name="status">
-            <option value="">كل الحالات</option>
-            ${(state.boot.statuses || []).map((s) => `<option value="${esc(s)}" ${f.status === s ? "selected" : ""}>${esc(s)}</option>`).join("")}
-          </select>
-          <select name="sort" title="ترتيب النتائج">
-            <option value="date_desc" ${f.sort === "date_desc" ? "selected" : ""}>الأحدث تاريخاً</option>
-            <option value="date_asc" ${f.sort === "date_asc" ? "selected" : ""}>الأقدم تاريخاً</option>
-            <option value="number_desc" ${f.sort === "number_desc" ? "selected" : ""}>الرقم (تنازلي)</option>
-            <option value="number_asc" ${f.sort === "number_asc" ? "selected" : ""}>الرقم (تصاعدي)</option>
-            <option value="updated_desc" ${f.sort === "updated_desc" ? "selected" : ""}>آخر تحديث</option>
-          </select>
-          <label class="check-field"><input type="checkbox" name="overdue" ${f.overdue ? "checked" : ""} /> متأخرة فقط</label>
-          <label class="check-field"><input type="checkbox" name="favorites_only" ${f.favorites_only ? "checked" : ""} /> ⭐ المهمة فقط</label>
-          <button type="button" id="btn-toggle-adv" class="btn btn-secondary btn-sm">
-            فلاتر متقدمة ${activeAdvCount ? `(${activeAdvCount})` : ""} ${f.showAdvanced ? "▴" : "▾"}
-          </button>
-          <button type="submit" class="btn btn-primary btn-sm">بحث</button>
-          <button type="button" id="btn-reset-filters" class="btn btn-ghost btn-sm">مسح</button>
-        </div>
-
-        <div id="adv-filters-panel" class="adv-filters ${f.showAdvanced ? "" : "hidden"}">
-          <label class="field"><span>من تاريخ</span><input type="date" name="date_from" value="${esc(f.date_from)}" /></label>
-          <label class="field"><span>إلى تاريخ</span><input type="date" name="date_to" value="${esc(f.date_to)}" /></label>
-          <label class="field"><span>الجهة المرسِلة (وارد)</span>
-            <select name="origin_entity_id">
-              <option value="">الكل</option>
-              ${lks.entities.map((e) => `<option value="${e.id}" ${String(f.origin_entity_id) === String(e.id) ? "selected" : ""}>${esc(e.name)}</option>`).join("")}
-            </select>
-          </label>
-          <label class="field"><span>الجهة الوارد إليها</span>
-            <select name="intended_entity_id">
-              <option value="">الكل</option>
-              ${lks.entities.map((e) => `<option value="${e.id}" ${String(f.intended_entity_id) === String(e.id) ? "selected" : ""}>${esc(e.name)}</option>`).join("")}
-            </select>
-          </label>
-          <label class="field"><span>الجهة الصادر إليها</span>
-            <select name="recipient_entity_id">
-              <option value="">الكل</option>
-              ${lks.entities.map((e) => `<option value="${e.id}" ${String(f.recipient_entity_id) === String(e.id) ? "selected" : ""}>${esc(e.name)}</option>`).join("")}
+      <form id="rec-filter-form" class="rec-search-card">
+        <input type="search" class="rec-search-input" name="text" value="${esc(f.text)}" placeholder="ابحث في ${label}: رقم، عنوان، جهة، فرع، قسم، ضابط... (اضغط Enter للبحث)" />
+        <div class="rec-filter-row">
+          <label class="field"><span>النوع</span>
+            <select name="ctype">
+              <option value="">وارد وصادر</option>
+              <option value="وارد" ${f.ctype === "وارد" ? "selected" : ""}>وارد</option>
+              <option value="صادر" ${f.ctype === "صادر" ? "selected" : ""}>صادر</option>
             </select>
           </label>
           <label class="field"><span>الفرع</span>
             <select name="branch_id">
-              <option value="">الكل</option>
+              <option value="">كل الأفرع</option>
               ${lks.branches.map((b) => `<option value="${b.id}" ${String(f.branch_id) === String(b.id) ? "selected" : ""}>${esc(b.name)}</option>`).join("")}
             </select>
           </label>
           <label class="field"><span>القسم</span>
             <select name="department_id">
-              <option value="">الكل</option>
+              <option value="">كل الأقسام</option>
               ${lks.departments.map((d) => `<option value="${d.id}" ${String(f.department_id) === String(d.id) ? "selected" : ""}>${esc(d.name)}</option>`).join("")}
             </select>
           </label>
-          <label class="field"><span>الشخص</span>
+          <label class="field"><span>الضابط المختص</span>
             <select name="person_id">
-              <option value="">الكل</option>
+              <option value="">كل الضباط</option>
               ${lks.persons.map((p) => `<option value="${p.id}" ${String(f.person_id) === String(p.id) ? "selected" : ""}>${esc(p.name)}</option>`).join("")}
             </select>
           </label>
           <label class="field"><span>العمل الإضافي</span>
             <select name="position_id">
-              <option value="">الكل</option>
+              <option value="">كل الأعمال الإضافية</option>
               ${lks.positions.map((p) => `<option value="${p.id}" ${String(f.position_id) === String(p.id) ? "selected" : ""}>${esc(p.name)}</option>`).join("")}
             </select>
           </label>
-          <label class="field"><span>حالة الرد</span>
-            <select name="response_status">
-              <option value="">الكل</option>
-              <option value="pending" ${f.response_status === "pending" ? "selected" : ""}>بانتظار الرد</option>
-              <option value="overdue" ${f.response_status === "overdue" ? "selected" : ""}>رد متأخر</option>
-              <option value="issued" ${f.response_status === "issued" ? "selected" : ""}>تم الرد</option>
-              <option value="closed" ${f.response_status === "closed" ? "selected" : ""}>مغلق</option>
-              <option value="missing_deadline" ${f.response_status === "missing_deadline" ? "selected" : ""}>بدون موعد رد</option>
+        </div>
+        <div class="actions-row" style="flex-wrap:wrap;justify-content:space-between">
+          <div class="actions-row" style="flex-wrap:wrap">
+            <select name="year" id="rec-year-select" class="select-sm" title="تصفية بالسنة">
+              <option value="">السنة: كل السنوات</option>
+              ${years.map((y) => `<option value="${esc(y)}" ${String(f.year) === String(y) ? "selected" : ""}>📅 ${esc(y)}</option>`).join("")}
             </select>
-          </label>
-          <label class="field"><span>تحتاج رد</span>
-            <select name="response_required">
-              <option value="">الكل</option>
-              <option value="true" ${f.response_required === "true" ? "selected" : ""}>تحتاج رد</option>
-              <option value="false" ${f.response_required === "false" ? "selected" : ""}>لا تحتاج رد</option>
+            <select name="status" class="select-sm">
+              <option value="">الحالة: الكل</option>
+              ${(state.boot.statuses || []).map((s) => `<option value="${esc(s)}" ${f.status === s ? "selected" : ""}>${esc(s)}</option>`).join("")}
             </select>
-          </label>
-          <label class="field"><span>حالة العرض</span>
-            <select name="presentation_state">
-              <option value="">الكل</option>
-              <option value="pending" ${f.presentation_state === "pending" ? "selected" : ""}>عرض معلّق</option>
-              <option value="overdue" ${f.presentation_state === "overdue" ? "selected" : ""}>عرض متأخر</option>
-              <option value="completed" ${f.presentation_state === "completed" ? "selected" : ""}>تم العرض</option>
-              <option value="none" ${f.presentation_state === "none" ? "selected" : ""}>بدون عروض</option>
+            <select name="sort" class="select-sm" title="ترتيب النتائج">
+              <option value="date_desc" ${f.sort === "date_desc" ? "selected" : ""}>الأحدث تاريخاً</option>
+              <option value="date_asc" ${f.sort === "date_asc" ? "selected" : ""}>الأقدم تاريخاً</option>
+              <option value="number_desc" ${f.sort === "number_desc" ? "selected" : ""}>الرقم (تنازلي)</option>
+              <option value="number_asc" ${f.sort === "number_asc" ? "selected" : ""}>الرقم (تصاعدي)</option>
+              <option value="updated_desc" ${f.sort === "updated_desc" ? "selected" : ""}>آخر تحديث</option>
             </select>
-          </label>
-          <label class="field"><span>أصل / صورة</span>
-            <select name="is_copy">
-              <option value="">الكل</option>
-              <option value="false" ${f.is_copy === "false" ? "selected" : ""}>أصل فقط</option>
-              <option value="true" ${f.is_copy === "true" ? "selected" : ""}>صورة فقط</option>
-            </select>
-          </label>
-          <label class="field"><span>المرفقات</span>
-            <select name="has_attachments">
-              <option value="">الكل</option>
-              <option value="true" ${f.has_attachments === "true" ? "selected" : ""}>بها مرفقات</option>
-              <option value="false" ${f.has_attachments === "false" ? "selected" : ""}>بدون مرفقات</option>
-            </select>
-          </label>
-          <label class="field"><span>الربط بسجلات</span>
-            <select name="has_links">
-              <option value="">الكل</option>
-              <option value="true" ${f.has_links === "true" ? "selected" : ""}>مرتبطة بسجلات</option>
-              <option value="false" ${f.has_links === "false" ? "selected" : ""}>غير مرتبطة</option>
-            </select>
-          </label>
+            <label class="check-field" style="font-size:12.5px"><input type="checkbox" name="favorites_only" ${f.favorites_only ? "checked" : ""} /> ⭐ المفضلة</label>
+            <label class="check-field" style="font-size:12.5px"><input type="checkbox" name="overdue" ${f.overdue ? "checked" : ""} /> متأخرة فقط</label>
+          </div>
+          <div class="actions-row" style="flex-wrap:wrap">
+            <button type="submit" class="btn btn-primary btn-sm">🔍 بحث</button>
+            <button type="button" id="btn-toggle-adv" class="btn btn-secondary btn-sm">
+              فلاتر متقدمة ${activeAdvCount ? `(${activeAdvCount})` : ""} ${f.showAdvanced ? "▴" : "▾"}
+            </button>
+            <button type="button" id="btn-reset-filters" class="btn btn-secondary btn-sm">مسح الفلاتر</button>
+          </div>
+        </div>
+
+        <div id="adv-filters-panel" class="rec-adv-3col ${f.showAdvanced ? "" : "hidden"}">
+          <div class="rec-adv-box" style="--adv-c:#0f766e">
+            <div class="rec-adv-box-title">📥 فلاتر الوارد</div>
+            <label class="field"><span>الجهة الوارد منها</span>
+              <select name="origin_entity_id">
+                <option value="">كل الجهات</option>
+                ${lks.entities.map((e) => `<option value="${e.id}" ${String(f.origin_entity_id) === String(e.id) ? "selected" : ""}>${esc(e.name)}</option>`).join("")}
+              </select>
+            </label>
+            <label class="field"><span>الجهة الوارد إليها</span>
+              <select name="intended_entity_id">
+                <option value="">كل الجهات</option>
+                ${lks.entities.map((e) => `<option value="${e.id}" ${String(f.intended_entity_id) === String(e.id) ? "selected" : ""}>${esc(e.name)}</option>`).join("")}
+              </select>
+            </label>
+            <label class="field"><span>الرد</span>
+              <select name="response_required">
+                <option value="">الكل</option>
+                <option value="true" ${f.response_required === "true" ? "selected" : ""}>تحتاج رد</option>
+                <option value="false" ${f.response_required === "false" ? "selected" : ""}>لا تحتاج رد</option>
+              </select>
+            </label>
+            <label class="field"><span>حالة الرد</span>
+              <select name="response_status">
+                <option value="">الكل</option>
+                <option value="pending" ${f.response_status === "pending" ? "selected" : ""}>بانتظار الرد</option>
+                <option value="overdue" ${f.response_status === "overdue" ? "selected" : ""}>رد متأخر</option>
+                <option value="issued" ${f.response_status === "issued" ? "selected" : ""}>تم الرد</option>
+                <option value="closed" ${f.response_status === "closed" ? "selected" : ""}>مغلق</option>
+                <option value="missing_deadline" ${f.response_status === "missing_deadline" ? "selected" : ""}>بدون موعد رد</option>
+              </select>
+            </label>
+            <label class="field"><span>حالة العرض</span>
+              <select name="presentation_state">
+                <option value="">الكل</option>
+                <option value="pending" ${f.presentation_state === "pending" ? "selected" : ""}>عرض معلّق</option>
+                <option value="overdue" ${f.presentation_state === "overdue" ? "selected" : ""}>عرض متأخر</option>
+                <option value="completed" ${f.presentation_state === "completed" ? "selected" : ""}>تم العرض</option>
+                <option value="none" ${f.presentation_state === "none" ? "selected" : ""}>بدون عروض</option>
+              </select>
+            </label>
+          </div>
+
+          <div class="rec-adv-box" style="--adv-c:#6d28d9">
+            <div class="rec-adv-box-title">📤 فلاتر الصادر</div>
+            <label class="field"><span>الجهة الصادر إليها</span>
+              <select name="recipient_entity_id">
+                <option value="">كل الجهات</option>
+                ${lks.entities.map((e) => `<option value="${e.id}" ${String(f.recipient_entity_id) === String(e.id) ? "selected" : ""}>${esc(e.name)}</option>`).join("")}
+              </select>
+            </label>
+            <label class="field"><span>من تاريخ</span><input type="date" name="date_from" value="${esc(f.date_from)}" /></label>
+            <label class="field"><span>إلى تاريخ</span><input type="date" name="date_to" value="${esc(f.date_to)}" /></label>
+          </div>
+
+          <div class="rec-adv-box" style="--adv-c:#14284b">
+            <div class="rec-adv-box-title">⚙️ فلاتر عامة</div>
+            <label class="field"><span>المرفقات</span>
+              <select name="has_attachments">
+                <option value="">الكل</option>
+                <option value="true" ${f.has_attachments === "true" ? "selected" : ""}>بها مرفقات</option>
+                <option value="false" ${f.has_attachments === "false" ? "selected" : ""}>بدون مرفقات</option>
+              </select>
+            </label>
+            <label class="field"><span>الربط بسجلات</span>
+              <select name="has_links">
+                <option value="">الكل</option>
+                <option value="true" ${f.has_links === "true" ? "selected" : ""}>مرتبطة بسجلات</option>
+                <option value="false" ${f.has_links === "false" ? "selected" : ""}>غير مرتبطة</option>
+              </select>
+            </label>
+            <label class="field"><span>أصل / صورة</span>
+              <select name="is_copy">
+                <option value="">الكل</option>
+                <option value="false" ${f.is_copy === "false" ? "selected" : ""}>أصل فقط</option>
+                <option value="true" ${f.is_copy === "true" ? "selected" : ""}>صورة فقط</option>
+              </select>
+            </label>
+          </div>
         </div>
       </form>
 
@@ -1867,6 +1967,16 @@
           <button type="button" id="btn-clear-all-chips" class="filter-chip-clear">✕ مسح الفلاتر</button>
         </div>
       ` : ""}
+
+      <div class="rec-action-bar">
+        ${can("create") ? `<button id="btn-add-rec" class="btn btn-success btn-sm">+ إضافة ${oneLbl}</button>` : ""}
+        ${can("edit") ? `<button type="button" id="btn-bar-edit" class="btn btn-primary btn-sm">✏️ تعديل السجل</button>` : ""}
+        <button type="button" id="btn-bar-atts" class="btn btn-secondary btn-sm">📎 المرفقات</button>
+        <button type="button" id="btn-bar-fav" class="btn btn-secondary btn-sm">⭐ المفضلة</button>
+        <button type="button" id="btn-bar-details" class="btn btn-secondary btn-sm">📋 التفاصيل</button>
+        <button id="btn-rec-cols" class="btn btn-secondary btn-sm" title="تخصيص وترتيب أعمدة الجدول">⚙️ الأعمدة</button>
+        ${can("export") ? `<a class="btn btn-secondary btn-sm" href="${authedUrl(`/api/records/${kind}/export-excel?${params.toString()}`)}">📊 تصدير Excel</a>` : ""}
+      </div>
 
       ${canSeen ? `
         <div id="rec-bulk-bar" class="bulk-bar hidden">
@@ -2100,10 +2210,74 @@
     const addBtn = $("#btn-add-rec", root);
     if (addBtn) addBtn.addEventListener("click", () => openRecordForm(kind, null, () => renderRecords(root, kind)));
 
-    $$(".rec-data-row", root).forEach((tr) => tr.addEventListener("dblclick", (e) => {
-      if (e.target.closest("button, a, input, select, label")) return;
-      openRecordAttachments(kind, Number(tr.dataset.recId));
-    }));
+    let selectedRecId = data.rows.length ? data.rows[0].id : null;
+    const syncSelectedRow = () => {
+      $$(".rec-data-row", root).forEach((tr) => tr.classList.toggle("rec-selected", Number(tr.dataset.recId) === selectedRecId));
+    };
+    const requireSelected = () => {
+      if (!selectedRecId) { toast("اختر سجلاً من الجدول أولاً.", "error"); return null; }
+      return selectedRecId;
+    };
+    const closeCtxMenu = () => { document.querySelectorAll(".ctx-menu").forEach((m) => m.remove()); };
+    document.addEventListener("click", closeCtxMenu, { once: false });
+
+    $$(".rec-data-row", root).forEach((tr) => {
+      tr.addEventListener("click", (e) => {
+        if (e.target.closest("button, a, input, select, label")) return;
+        selectedRecId = Number(tr.dataset.recId);
+        syncSelectedRow();
+      });
+      tr.addEventListener("dblclick", (e) => {
+        if (e.target.closest("button, a, input, select, label")) return;
+        openRecordAttachments(kind, Number(tr.dataset.recId));
+      });
+      tr.addEventListener("contextmenu", (e) => {
+        e.preventDefault();
+        closeCtxMenu();
+        const rid = Number(tr.dataset.recId);
+        selectedRecId = rid;
+        syncSelectedRow();
+        const rec = data.rows.find((x) => x.id === rid);
+        const menu = document.createElement("div");
+        menu.className = "ctx-menu";
+        menu.style.left = `${Math.min(e.clientX, window.innerWidth - 210)}px`;
+        menu.style.top = `${Math.min(e.clientY, window.innerHeight - 280)}px`;
+        menu.innerHTML = `
+          <button type="button" class="ctx-menu-item" data-act="att">📎 فتح المرفق</button>
+          ${can("edit") ? `<button type="button" class="ctx-menu-item" data-act="edit">✏️ تعديل السجل</button>` : ""}
+          <button type="button" class="ctx-menu-item" data-act="fav">⭐ مهم للغاية</button>
+          <div class="ctx-menu-sep"></div>
+          <button type="button" class="ctx-menu-item" data-act="details">📋 تفاصيل السجل</button>
+          <button type="button" class="ctx-menu-item" data-act="history">📜 سجل التغييرات</button>
+          ${can("delete") ? `<div class="ctx-menu-sep"></div><button type="button" class="ctx-menu-item danger" data-act="del">🗑 حذف</button>` : ""}
+        `;
+        document.body.appendChild(menu);
+        menu.addEventListener("click", async (ev) => {
+          const act = ev.target.closest(".ctx-menu-item")?.dataset.act;
+          closeCtxMenu();
+          if (!act) return;
+          if (act === "att") openRecordAttachments(kind, rid);
+          else if (act === "edit") openRecordForm(kind, rid, () => renderRecords(root, kind));
+          else if (act === "fav") { await api(`/api/records/${kind}/${rid}/favorite`, { method: "POST" }); renderRecords(root, kind); }
+          else if (act === "details") openRecordDetails(kind, rid, () => renderRecords(root, kind));
+          else if (act === "history") openRecordHistoryModal(kind, rid, rec?.number || "", () => renderRecords(root, kind));
+          else if (act === "del") {
+            if (!(await confirmAction("هل تريد حذف هذا السجل؟"))) return;
+            try { await api(`/api/records/${kind}/${rid}`, { method: "DELETE" }); toast("تم حذف السجل.", "success"); renderRecords(root, kind); } catch (ex) { toast(ex.message, "error"); }
+          }
+        });
+      });
+    });
+
+    $("#btn-bar-edit", root)?.addEventListener("click", () => { const id = requireSelected(); if (id) openRecordForm(kind, id, () => renderRecords(root, kind)); });
+    $("#btn-bar-atts", root)?.addEventListener("click", () => { const id = requireSelected(); if (id) openRecordAttachments(kind, id); });
+    $("#btn-bar-details", root)?.addEventListener("click", () => { const id = requireSelected(); if (id) openRecordDetails(kind, id, () => renderRecords(root, kind)); });
+    $("#btn-bar-fav", root)?.addEventListener("click", async () => {
+      const id = requireSelected();
+      if (!id) return;
+      await api(`/api/records/${kind}/${id}/favorite`, { method: "POST" });
+      renderRecords(root, kind);
+    });
 
     $$(".fav-btn", root).forEach((b) => b.addEventListener("click", async () => {
       await api(`/api/records/${kind}/${b.dataset.id}/favorite`, { method: "POST" });
@@ -3860,19 +4034,19 @@
         </div>
       </div>
 
-      <div class="kpi-grid" style="margin-bottom:12px">
-        <div class="kpi-card clickable dist-stat-card ${distFilter.status === "all" ? "active" : ""}" data-status="all">
-          <div class="kpi-label">إجمالي التوزيعات</div>
-          <div class="kpi-value">${totalCnt}</div>
-        </div>
-        <div class="kpi-card warning clickable dist-stat-card ${distFilter.status === "pending" ? "active" : ""}" data-status="pending">
-          <div class="kpi-label">بانتظار تأكيد الاطلاع</div>
-          <div class="kpi-value">${pendingCnt}</div>
-        </div>
-        <div class="kpi-card success clickable dist-stat-card ${distFilter.status === "confirmed" ? "active" : ""}" data-status="confirmed">
-          <div class="kpi-label">تم الاطلاع</div>
-          <div class="kpi-value">${confirmedCnt}</div>
-        </div>
+      <div class="dist-stats-3">
+        <button type="button" class="dist-stat-big dist-stat-card ${distFilter.status === "all" ? "active" : ""}" style="--ds-c:#1d4ed8" data-status="all">
+          <div class="ds-num">${totalCnt}</div>
+          <div class="ds-lbl">إجمالي التوزيعات</div>
+        </button>
+        <button type="button" class="dist-stat-big dist-stat-card ${distFilter.status === "confirmed" ? "active" : ""}" style="--ds-c:#15803d" data-status="confirmed">
+          <div class="ds-num">${confirmedCnt}</div>
+          <div class="ds-lbl">تم الاطلاع</div>
+        </button>
+        <button type="button" class="dist-stat-big dist-stat-card ${distFilter.status === "pending" ? "active" : ""}" style="--ds-c:#dc2626" data-status="pending">
+          <div class="ds-num">${pendingCnt}</div>
+          <div class="ds-lbl">متأخر (لم يتم الاطلاع)</div>
+        </button>
       </div>
 
       <form id="dist-filter-form" class="filter-bar">
@@ -3888,56 +4062,71 @@
           <option value="signal" ${distFilter.kind === "signal" ? "selected" : ""}>الإشارات فقط</option>
         </select>
         <button type="submit" class="btn btn-primary btn-sm">تصفية</button>
-        <button type="button" id="btn-dist-reset" class="btn btn-ghost btn-sm">مسح</button>
+        <button type="button" id="btn-dist-reset" class="btn btn-secondary btn-sm">مسح الفلاتر</button>
       </form>
 
       ${distFilter.viewMode === "cards" ? `
+        <div class="muted" style="font-size:12.5px;font-weight:700;margin:4px 0 8px">${groups.length} سجل معروض — تبدأ متابعة كل مستلم من وقت إضافته ولا مهلة للتأكيد</div>
         ${groups.length ? groups.map((g, gIdx) => {
           const doneC = g.items.filter((x) => x.confirmed_at).length;
-          const allDone = doneC === g.items.length;
+          const pendC = g.items.length - doneC;
+          const allDone = pendC === 0;
+          const kindBg = g.kind === "signal" ? "#ccfbf1" : "#dbeafe";
+          const kindFg = g.kind === "signal" ? "#0f766e" : "#1d4ed8";
+          const distDt = g.items[0]?.distributed_at ? String(g.items[0].distributed_at).slice(0, 10) : "";
           return `
-            <div class="dist-group-card">
-              <div class="dist-group-head">
-                <div>
-                  <span class="badge ${g.kind === "signal" ? "badge-info" : "badge-neutral"}">${g.kind === "signal" ? "إشارة" : "مكاتبة"}</span>
-                  <strong style="margin:0 6px">${esc(g.number)}</strong>
-                  <span>${esc(g.title)}</span>
+            <div class="dist-row-card" style="--dr-c:${allDone ? "#15803d" : "#dc2626"}">
+              <div class="dist-row-head">
+                <div class="dist-row-main">
+                  <span class="fu-pill" style="background:${kindBg};color:${kindFg}">${g.kind === "signal" ? "📡 إشارة" : "📨 مكاتبة"}</span>
+                  <strong style="font-size:14px">${esc(g.number)} — ${esc(g.title)}</strong>
+                  ${distDt ? `<span class="muted" style="font-size:12px">تاريخ التوزيع: ${esc(distDt)}</span>` : ""}
                 </div>
                 <div class="actions-row">
-                  <span class="badge ${allDone ? "badge-success" : "badge-warning"}">${doneC} / ${g.items.length} اطّلعوا</span>
-                  <button type="button" class="btn btn-sm btn-secondary dist-open-rec" data-kind="${esc(g.kind)}" data-rid="${g.record_id}">تفاصيل السجل</button>
-                  <button type="button" class="btn btn-sm btn-ghost dist-toggle-group" data-gidx="${gIdx}">▾ المستلمون (${g.items.length})</button>
+                  <span class="fu-pill" style="background:#e0e7ff;color:#3730a3">👥 ${g.items.length} مستلم</span>
+                  ${allDone
+                    ? `<span class="fu-pill" style="background:#15803d;color:#fff">✔ تم تأكيد الاطلاع</span>`
+                    : `<span class="fu-pill" style="background:#dc2626;color:#fff">⏳ بانتظار التأكيد (${pendC})</span>`}
+                  <button type="button" class="btn btn-sm btn-secondary dist-open-rec" data-kind="${esc(g.kind)}" data-rid="${g.record_id}">تفاصيل</button>
+                  <button type="button" class="btn btn-sm btn-primary dist-toggle-group" data-gidx="${gIdx}">▾ المستلمون</button>
                 </div>
               </div>
-              <div class="dist-group-body" id="dist-grp-${gIdx}">
-                ${g.items.map((r) => {
-                  const confDate = r.confirmed_at ? String(r.confirmed_at).slice(0, 10) : "";
-                  const waitTxt = r.waiting_text || (typeof r.waiting_for === "number" && r.waiting_for > 0
-                    ? (r.waiting_for >= 86400 ? `${Math.floor(r.waiting_for / 86400)} يوم` : r.waiting_for >= 3600 ? `${Math.floor(r.waiting_for / 3600)} ساعة` : `${Math.max(1, Math.floor(r.waiting_for / 60))} دقيقة`)
-                    : (typeof r.waiting_for === "string" ? r.waiting_for : ""));
-                  return `
-                  <div class="att-item">
-                    <div>
-                      <strong>${esc(r.target_name || "—")}</strong>
-                      <span class="badge ${r.confirmed_at ? "badge-success" : "badge-warning"}" style="margin-right:6px">${r.confirmed_at ? "تم الاطلاع" : "بانتظار التأكيد"}</span>
-                      ${confDate ? `<span class="muted" style="font-size:12px;margin-right:6px">📅 ${esc(confDate)}</span>` : ""}
-                      ${r.confirmed_by ? `<span class="muted" style="font-size:12px;margin-right:6px">👤 ${esc(r.confirmed_by)}</span>` : ""}
-                      ${!r.confirmed_at && waitTxt ? `<span class="badge badge-danger" style="margin-right:6px">⏱ ${esc(waitTxt)}</span>` : ""}
-                    </div>
-                    <div class="actions-row">
-                      <button class="btn btn-sm btn-ghost dist-timeline-btn"
-                        data-kind="${esc(r.kind)}" data-rid="${r.record_id}"
-                        data-tt="${esc(r.target_type)}" data-tid="${r.target_id}"
-                        data-label="${esc(r.target_name || r.number || "")}">🕒 السجل الزمني</button>
-                      ${!r.confirmed_at && r.can_confirm ? `
-                        <button class="btn btn-sm btn-primary confirm-dist-btn"
-                          data-kind="${esc(r.kind)}" data-rid="${r.record_id}"
-                          data-tt="${esc(r.target_type)}" data-tid="${r.target_id}">✔ تأكيد الاطلاع</button>
-                      ` : ""}
-                    </div>
-                  </div>
-                `;
-                }).join("")}
+              <div class="dist-row-body hidden" id="dist-grp-${gIdx}">
+                <div class="table-wrap">
+                  <table>
+                    <thead><tr><th>المستلم</th><th>الحالة</th><th>مدة الانتظار</th><th>تأكيد الاطلاع</th><th>الحساب المؤكد</th><th>إجراءات</th></tr></thead>
+                    <tbody>
+                      ${g.items.map((r) => {
+                        const confDate = r.confirmed_at ? String(r.confirmed_at).slice(0, 10) : "—";
+                        const waitTxt = r.confirmed_at ? "—" : (r.waiting_text || (typeof r.waiting_for === "number" && r.waiting_for > 0
+                          ? (r.waiting_for >= 86400 ? `${Math.floor(r.waiting_for / 86400)} يوم` : r.waiting_for >= 3600 ? `${Math.floor(r.waiting_for / 3600)} ساعة` : `${Math.max(1, Math.floor(r.waiting_for / 60))} دقيقة`)
+                          : (typeof r.waiting_for === "string" && r.waiting_for ? r.waiting_for : "لحظات")));
+                        return `
+                        <tr>
+                          <td><strong>${esc(r.target_name || "—")}</strong></td>
+                          <td><span class="badge ${r.confirmed_at ? "badge-success" : "badge-danger"}">${r.confirmed_at ? "✔ تم الاطلاع" : "⏳ بانتظار التأكيد"}</span></td>
+                          <td>${esc(waitTxt)}</td>
+                          <td>${esc(confDate)}</td>
+                          <td>${esc(r.confirmed_by || "—")}</td>
+                          <td>
+                            <div class="actions-row">
+                              <button class="btn btn-sm btn-ghost dist-timeline-btn"
+                                data-kind="${esc(r.kind)}" data-rid="${r.record_id}"
+                                data-tt="${esc(r.target_type)}" data-tid="${r.target_id}"
+                                data-label="${esc(r.target_name || r.number || "")}">🕒 السجل الزمني</button>
+                              ${!r.confirmed_at && !isViewAs && r.can_confirm ? `
+                                <button class="btn btn-sm btn-success confirm-dist-btn"
+                                  data-kind="${esc(r.kind)}" data-rid="${r.record_id}"
+                                  data-tt="${esc(r.target_type)}" data-tid="${r.target_id}">✔ تأكيد الاطلاع</button>
+                              ` : ""}
+                            </div>
+                          </td>
+                        </tr>
+                      `;
+                      }).join("")}
+                    </tbody>
+                  </table>
+                </div>
               </div>
             </div>
           `;
@@ -4151,35 +4340,43 @@
         </div>
       </form>
 
-      <div class="table-wrap">
-        <table>
-          <thead><tr><th>الشركة / الموضوع</th><th>النوع</th><th>من</th><th>إلى</th><th>المسؤول / مسؤول التقرير</th><th>الحالة</th><th>إجراءات</th></tr></thead>
-          <tbody>
-            ${rows.length ? rows.map((v) => `
-              <tr>
-                <td>
-                  <strong>${esc(v.company || v.company_name || "—")}</strong>
-                  ${v.subject ? `<div class="muted" style="font-size:11px">${esc(v.subject)}</div>` : ""}
-                </td>
-                <td>${esc(v.visit_type || v.visit_type_name || "—")}</td>
-                <td>${esc(v.start_date)}</td>
-                <td>${esc(v.end_date)}</td>
-                <td>
-                  <div>${esc(v.responsible || v.responsible_name || "—")}</div>
-                  ${(v.report_owner_text || v.report_owner_name) ? `<div class="muted" style="font-size:11px">تقرير: ${esc(v.report_owner_text || v.report_owner_name)}</div>` : ""}
-                </td>
-                <td><span class="badge ${v.state.key === "completed" ? "badge-success" : v.state.key === "needs_report" ? "badge-danger" : "badge-info"}">${esc(v.state.label)}</span></td>
-                <td>
-                  <div class="actions-row">
-                    <button class="btn btn-sm btn-secondary view-visit-btn" data-id="${v.id}">تفاصيل</button>
-                    ${(can("visits_manage") || can("edit")) ? `<button class="btn btn-sm btn-ghost edit-visit-btn" data-id="${v.id}">✏ تعديل</button>` : ""}
-                    ${can("delete") ? `<button class="btn btn-sm btn-danger-outline del-visit-btn" data-id="${v.id}">🗑 حذف</button>` : ""}
-                  </div>
-                </td>
-              </tr>
-            `).join("") : `<tr><td colspan="7" class="empty-cell">لا توجد زيارات مسجلة.</td></tr>`}
-          </tbody>
-        </table>
+      <div class="muted" style="font-size:12.5px;font-weight:700;margin:4px 0 8px">${rows.length} زيارة</div>
+      <div>
+        ${rows.length ? rows.map((v) => {
+          const stKey = v.state?.key || "";
+          const accent = stKey === "completed" ? "#15803d" : stKey === "needs_report" ? "#dc2626" : stKey === "ongoing" ? "#d97706" : "#1d4ed8";
+          const pillBg = stKey === "completed" ? "#15803d" : stKey === "needs_report" ? "#dc2626" : stKey === "ongoing" ? "#d97706" : "#1d4ed8";
+          const recs = v.records || [];
+          return `
+            <div class="visit-desk-card" style="--vc-c:${accent}">
+              <div class="fu-card-head">
+                <div class="fu-card-head-main">
+                  <span style="font-size:15px;font-weight:800;color:#0f172a">🏢 ${esc(v.company || v.company_name || "—")}</span>
+                  <span class="fu-pill" style="background:${pillBg};color:#fff">${esc(v.state?.label || "")}</span>
+                </div>
+                <span class="muted" style="font-size:12px">📅 ${esc(v.start_date)}${v.end_date && v.end_date !== v.start_date ? ` ← ${esc(v.end_date)}` : ""}</span>
+              </div>
+              ${v.subject ? `<div style="font-size:13px;color:#0f172a"><strong>الموضوع:</strong> ${esc(v.subject)}</div>` : ""}
+              <div class="fu-card-meta">
+                <span><strong>التوصيف:</strong> ${esc(v.visit_type || v.visit_type_name || "—")}</span>
+                ${(v.responsible || v.responsible_name) ? `<span><strong>المسؤول:</strong> ${esc(v.responsible || v.responsible_name)}</span>` : ""}
+                <span><strong>تقرير النجاح:</strong> ${v.has_success_report ? "✔ تم تسجيله" : "لم يُسجَّل"}</span>
+                <span><strong>مسؤول التقرير:</strong> ${esc(v.report_owner_text || v.report_owner_name || "غير محدد")}</span>
+              </div>
+              <div class="visit-inner-box">
+                <div style="font-weight:700;color:#14284b;margin-bottom:2px">المكاتبات والإشارات المرتبطة (${recs.length})</div>
+                ${recs.length
+                  ? recs.slice(0, 3).map((r) => `<div style="font-size:12px">• ${esc(r.kind_label || "")} رقم <strong>${esc(r.number || "")}</strong>: ${esc(r.title || "")}</div>`).join("")
+                  : `<div class="muted" style="font-size:12px">لا توجد سجلات مرتبطة بهذه الزيارة بعد.</div>`}
+              </div>
+              <div class="actions-row" style="justify-content:flex-end">
+                <button class="btn btn-sm btn-secondary view-visit-btn" data-id="${v.id}">🔗 تفاصيل / ربط مكاتبة</button>
+                ${(can("visits_manage") || can("edit")) ? `<button class="btn btn-sm btn-secondary edit-visit-btn" data-id="${v.id}">✏️ تعديل</button>` : ""}
+                ${can("delete") ? `<button class="btn btn-sm btn-danger del-visit-btn" data-id="${v.id}">🗑 حذف</button>` : ""}
+              </div>
+            </div>
+          `;
+        }).join("") : `<div class="card empty-cell">لا توجد زيارات مسجلة.</div>`}
       </div>
     `;
 
@@ -4680,33 +4877,67 @@
         </div>
       </form>
 
-      <div class="table-wrap">
-        <table>
-          <thead><tr><th>الاسم</th><th>البند</th><th>الموضوع</th><th>البداية</th><th>النهاية</th><th>الساعات / الأميال</th><th>الحالة</th><th>إجراءات</th></tr></thead>
-          <tbody>
-            ${rows.length ? rows.map((v) => `
-              <tr>
-                <td>
-                  <strong>${esc(v.name)}</strong>
-                  ${(v.warnings || []).length ? `<div style="margin-top:3px"><span class="badge badge-warning" title="${esc(v.warnings.join(" | "))}">⚠ ${v.warnings.length} تنبيه بيانات</span></div>` : ""}
-                </td>
-                <td>${esc(v.category || v.category_name || "—")}</td>
-                <td>${esc(v.topic || "—")}</td>
-                <td>${esc(v.start_at)}</td>
-                <td>${esc(v.end_at)}</td>
-                <td>${esc(v.sea_hours ?? v.hours ?? "—")} س / ${esc(v.nautical_miles ?? v.miles ?? "—")} ميل</td>
-                <td><span class="badge ${v.state.key === "completed" ? "badge-success" : v.state.key === "needs_completion" ? "badge-danger" : "badge-info"}">${esc(v.state.label)}</span></td>
-                <td>
-                  <div class="actions-row">
-                    <button class="btn btn-sm btn-secondary view-voyage-btn" data-id="${v.id}">تفاصيل</button>
-                    ${(can("voyages_manage") || can("edit")) ? `<button class="btn btn-sm btn-ghost edit-voyage-btn" data-id="${v.id}">تعديل</button>` : ""}
-                    ${can("delete") ? `<button class="btn btn-sm btn-danger-outline del-voyage-btn" data-id="${v.id}">حذف</button>` : ""}
-                  </div>
-                </td>
-              </tr>
-            `).join("") : `<tr><td colspan="8" class="empty-cell">لا توجد طلعات مسجلة.</td></tr>`}
-          </tbody>
-        </table>
+      <div class="voy-list">
+        ${rows.length ? rows.map((v) => {
+          const stKey = v.state?.key || "";
+          const borderCol = stKey === "completed" ? "#15803d" : stKey === "needs_completion" ? "#dc2626" : stKey === "ongoing" ? "#d97706" : "#1d4ed8";
+          const stCls = stKey === "completed" ? "badge-success" : stKey === "needs_completion" ? "badge-danger" : stKey === "ongoing" ? "badge-warning" : "badge-info";
+          const reqs = v.requirements || {};
+          const comp = v.completion || {};
+          const doneCnt = comp.done ?? Object.values(reqs).filter(Boolean).length;
+          const totalCnt = comp.total ?? 4;
+          const hoursTxt = v.sea_hours != null ? `${v.sea_hours} ساعة` : "غير مسجل";
+          const milesTxt = v.nautical_miles != null ? `${v.nautical_miles} ميل بحري` : "غير مسجل";
+          const membersCnt = Array.isArray(v.members) ? v.members.length : null;
+          const recsCnt = Array.isArray(v.records) ? v.records.length : null;
+          return `
+            <div class="voy-desk-card" style="--vc-c:${borderCol}">
+              <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap">
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+                  <span class="badge ${stCls}">${esc(v.state?.label || "—")}</span>
+                  <strong style="font-size:15px;color:#14284b">${esc(v.name)}</strong>
+                  ${v.category ? `<span class="badge badge-neutral">البند: ${esc(v.category)}${v.item_number ? ` (#${esc(v.item_number)})` : ""}</span>` : ""}
+                  <span class="badge ${doneCnt >= totalCnt ? "badge-success" : "badge-warning"}">الاستكمال: ${doneCnt} / ${totalCnt}</span>
+                  ${(v.warnings || []).length ? `<span class="badge badge-danger" title="${esc(v.warnings.join(" | "))}">⚠ ${v.warnings.length} تنبيه بيانات</span>` : ""}
+                </div>
+                <div class="muted" style="font-size:12px">📅 ${esc(v.start_at || "—")} ← ${esc(v.end_at || "—")}</div>
+              </div>
+              ${v.topic ? `<div style="font-size:13px;color:#334155"><strong>الموضوع:</strong> ${esc(v.topic)}</div>` : ""}
+              ${v.notes ? `<div class="muted" style="font-size:12px">📝 ${esc(v.notes)}</div>` : ""}
+              <div class="voy-subgrid">
+                <div class="voy-subcard">
+                  <div class="voy-subcard-title">📄 تقرير النجاح</div>
+                  <div class="${reqs.success_report ? "text-success" : "muted"}">${reqs.success_report ? "✅ مربوط بتقرير نجاح صادر" : "⚠ لم يُربط تقرير نجاح بعد"}</div>
+                </div>
+                <div class="voy-subcard">
+                  <div class="voy-subcard-title">📋 كشف الطاقم</div>
+                  <div class="${reqs.crew_list ? "text-success" : "muted"}">${reqs.crew_list ? "✅ ملف كشف الطاقم مرفق" : "⚠ لم يُرفق كشف الطاقم بعد"}</div>
+                </div>
+                <div class="voy-subcard">
+                  <div class="voy-subcard-title">⏱ الإبحار الفعلي</div>
+                  <div><strong>الساعات:</strong> ${esc(hoursTxt)} &nbsp;|&nbsp; <strong>الأميال:</strong> ${esc(milesTxt)}</div>
+                </div>
+                <div class="voy-subcard">
+                  <div class="voy-subcard-title">📨 المكاتبات والإشارات المرتبطة</div>
+                  <div class="muted">${recsCnt !== null ? `${recsCnt} سجل مرتبط` : "عرض وربط المكاتبات والإشارات من التفاصيل"}</div>
+                </div>
+                <div class="voy-subcard">
+                  <div class="voy-subcard-title">👥 الأفراد المشاركون</div>
+                  <div class="muted">${membersCnt !== null ? `${membersCnt} مشارك مسجل` : "إدارة الطاقم والمشاركين من التفاصيل"}</div>
+                </div>
+                <div class="voy-subcard">
+                  <div class="voy-subcard-title">📊 حالة المتطلبات</div>
+                  <div>${doneCnt >= totalCnt ? `<span class="badge badge-success">✅ مكتملة المتطلبات (${doneCnt}/${totalCnt})</span>` : `<span class="badge badge-warning">⏳ متبقي ${totalCnt - doneCnt} من ${totalCnt}</span>`}</div>
+                </div>
+              </div>
+              <div class="actions-row" style="justify-content:flex-end;margin-top:2px">
+                <button class="btn btn-sm btn-primary view-voyage-btn" data-id="${v.id}">🔗 التفاصيل / الطاقم والربط</button>
+                ${(can("voyages_manage") || can("edit")) ? `<button class="btn btn-sm btn-secondary edit-voyage-btn" data-id="${v.id}">✏️ تعديل</button>` : ""}
+                ${can("delete") ? `<button class="btn btn-sm btn-danger del-voyage-btn" data-id="${v.id}">🗑 حذف</button>` : ""}
+              </div>
+            </div>
+          `;
+        }).join("") : `<div class="card empty-cell">لا توجد طلعات مسجلة.</div>`}
       </div>
     `;
 
@@ -5843,7 +6074,7 @@
       <div class="card">
         <div class="table-wrap">
           <table>
-            <thead><tr><th>المستخدم</th><th>الاسم الكامل</th><th>الدور</th><th>الشخص</th><th>الفرع</th><th>الحالة</th><th>إجراءات</th></tr></thead>
+            <thead><tr><th>اسم المستخدم</th><th>الاسم الكامل</th><th>الدور</th><th>الشخص</th><th>الفرع</th><th>الحالة</th><th>آخر دخول</th><th>القائد</th><th>إجراءات</th></tr></thead>
             <tbody>
               ${usersData.rows.map((u, idx) => {
                 const pName = u.person_name || (u.person_id ? (perMap[u.person_id] || `#${u.person_id}`) : "");
@@ -5852,18 +6083,21 @@
                 const branchCell = bDirect
                   ? `🏛 ${esc(bDirect)}`
                   : (bVia ? `🏛 ${esc(bVia)} <span class="muted" style="font-size:11px">(عبر الشخص)</span>` : `<span class="muted">—</span>`);
+                const lastLogin = u.last_login ? String(u.last_login).slice(0, 16).replace("T", " ") : "—";
                 return `
                 <tr>
-                  <td><strong>${esc(u.username)}</strong> ${u.is_commander ? `<span class="badge badge-info">القائد</span>` : ""}</td>
+                  <td><strong>${esc(u.username)}</strong></td>
                   <td>${esc(u.full_name)}</td>
                   <td>${esc(u.role_label)}</td>
                   <td style="font-size:12px">${pName ? `👤 ${esc(pName)}` : `<span class="muted">—</span>`}</td>
                   <td style="font-size:12px">${branchCell}</td>
                   <td><span class="badge ${u.is_active ? "badge-success" : "badge-neutral"}">${u.is_active ? "نشط" : "معطّل"}</span></td>
+                  <td style="font-size:12px" class="muted">${esc(lastLogin)}</td>
+                  <td>${u.is_commander ? `<span class="badge badge-info">⭐ القائد</span>` : `<span class="muted">—</span>`}</td>
                   <td>
                     <div class="actions-row">
-                      <button class="btn btn-sm btn-secondary edit-user-btn" data-idx="${idx}">✏️ تعديل / ربط</button>
-                      <button class="btn btn-sm btn-ghost toggle-user-btn" data-id="${u.id}" data-active="${u.is_active ? "0" : "1"}">${u.is_active ? "تعطيل" : "تفعيل"}</button>
+                      <button class="btn btn-sm btn-primary edit-user-btn" data-idx="${idx}">✏️ تعديل / ربط</button>
+                      <button class="btn btn-sm btn-secondary toggle-user-btn" data-id="${u.id}" data-active="${u.is_active ? "0" : "1"}">${u.is_active ? "تعطيل" : "تفعيل"}</button>
                     </div>
                   </td>
                 </tr>
